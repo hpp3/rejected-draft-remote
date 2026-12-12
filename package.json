@@ -2,6 +2,7 @@
   "name": "rejected-draft-remote",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Play Rejected Draft (running on this PC) from a phone browser, using the game's own mobile layout.",
   "type": "module",
   "main": "server.mjs",

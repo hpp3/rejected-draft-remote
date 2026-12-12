@@ -203,3 +203,9 @@ Options: `--host`, `--port`, `--cdp-port`, all also settable in `config.json`.
   See [dev/README.md](dev/README.md).
 - `config.json` (created on first run, not in the repository): your access token and any
   settings you add.
+
+## License
+
+[MIT](LICENSE), for this project's own code. It doesn't cover Rejected Draft or any of its files,
+which belong to the game's developers. [rrweb](https://github.com/rrweb-io/rrweb), installed by
+`npm install`, is also MIT-licensed.

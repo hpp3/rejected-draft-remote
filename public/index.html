@@ -1,0 +1,1041 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<title>RD Remote</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; }
+  body {
+    font: 15px/1.4 system-ui, sans-serif; color: #eee;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  #screen { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+  #mirror { position: fixed; inset: 0; overflow: hidden; background: #000; }
+  #mirror .replayer-wrapper { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #mirror .replayer-mouse, #mirror .replayer-mouse-tail { display: none !important; }
+  #mirror iframe { border: 0; display: block; background: #000; }
+  body.native #screen, body.picture #mirror, body.native .pic-only { display: none; }
+
+  button {
+    font: inherit; color: #eee; background: #2a2a2a; border: 1px solid #444; border-radius: 8px;
+    padding: 9px 12px; min-height: 40px;
+  }
+  button:active { background: #3a3a3a; }
+  button.on { background: #e9e0cc; color: #111; border-color: #e9e0cc; }
+  .muted { color: #999; font-size: 13px; }
+
+  #fab {
+    position: fixed; right: 4px; top: 40%; z-index: 10; width: 34px; height: 34px; border-radius: 50%;
+    background: rgba(30, 30, 30, .5); border: 1px solid rgba(255, 255, 255, .22); color: rgba(255, 255, 255, .8);
+    font-size: 17px; line-height: 32px; text-align: center; touch-action: none;
+  }
+  #fab.warn { background: rgba(170, 60, 40, .85); }
+
+  #sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-height: 85vh; overflow-y: auto;
+    background: rgba(18, 18, 18, .97); border-top: 1px solid #333; border-radius: 14px 14px 0 0;
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+    transform: translateY(105%); transition: transform .18s ease;
+  }
+  #sheet.open { transform: none; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+  .tapmark { position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+    border: 3px solid #2d8cff; box-sizing: border-box; pointer-events: none; z-index: 2147483647; }
+  .row > .label { width: 64px; color: #bbb; }
+  .grow { flex: 1; }
+  #status { justify-content: space-between; }
+  input[type=range] { flex: 1; accent-color: #e9e0cc; }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: #e9e0cc; }
+
+  #overlay {
+    position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+    padding: 28px; text-align: center; background: rgba(0, 0, 0, .78);
+  }
+  #overlay[hidden] { display: none; }
+  #ovTitle { font-size: 18px; margin-bottom: 8px; }
+  #ovLaunch, #ovReconnect { margin-top: 16px; }
+
+  #kbd {
+    position: fixed; left: 0; right: 0; top: 0; z-index: 30; display: flex; gap: 6px; padding: 8px;
+    background: #161616; border-bottom: 1px solid #333;
+  }
+  #kbd[hidden] { display: none; }
+  #kbdIn {
+    flex: 1; min-width: 0; font: inherit; color: #eee; background: #000; border: 1px solid #555;
+    border-radius: 8px; padding: 8px; -webkit-user-select: text; user-select: text;
+  }
+</style>
+</head>
+<body class="native">
+<div id="mirror"></div>
+<canvas id="screen"></canvas>
+
+<div id="overlay"><div>
+  <div id="ovTitle">Connecting…</div>
+  <div id="ovMsg" class="muted"></div>
+  <button id="ovLaunch" hidden>Launch game</button>
+  <button id="ovReconnect" hidden>Reconnect</button>
+</div></div>
+
+<div id="fab" aria-label="Menu">⋯</div>
+
+<div id="sheet">
+  <div class="row" id="status"><span id="stGame">…</span><span id="stNet" class="muted"></span></div>
+  <div class="row">
+    <button data-key="Escape">Esc</button>
+    <button id="btnKbd">Keyboard</button>
+    <button id="btnFull">Fullscreen</button>
+    <button id="btnLaunch" hidden>Launch game</button>
+  </div>
+  <div class="row" id="segMode"><span class="label">Display</span>
+    <button data-v="native">Native</button><button data-v="picture">Picture</button>
+    <button id="btnResync">Resync</button></div>
+  <div class="row"><span class="label">UI size</span>
+    <input id="inScale" type="range" min="60" max="140" step="5"><span id="lblScale" class="muted"></span></div>
+  <div class="row pic-only" id="segFps"><span class="label">FPS</span>
+    <button data-v="5">5</button><button data-v="10">10</button><button data-v="15">15</button>
+    <span class="muted">after a tap</span></div>
+  <div class="row pic-only" id="segIdle"><span class="label">Idle</span>
+    <button data-v="0.5">½</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="5">5</button>
+    <span class="muted">fps otherwise</span></div>
+  <div class="row pic-only" id="segQ"><span class="label">Quality</span>
+    <button data-v="saver">Saver</button><button data-v="balanced">Balanced</button><button data-v="sharp">Sharp</button></div>
+  <label class="row"><input id="inBack" type="checkbox"> Back gesture presses Esc in the game</label>
+  <label class="row"><input id="inMarks" type="checkbox"> Tap marks: blue where you touched, red where the game got it (ring: touch, dot: click)</label>
+  <div class="row"><button id="btnDisconnect">Disconnect</button><button id="btnClose" class="grow">Close</button></div>
+</div>
+
+<div id="kbd" hidden>
+  <input id="kbdIn" placeholder="Type, then Send" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button id="kbdSend">Send</button>
+  <button data-key="Backspace">⌫</button>
+  <button data-key="Enter">⏎</button>
+  <button id="kbdDone">✕</button>
+</div>
+
+<script src="lib/replay.js"></script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const canvas = $('#screen');
+const ctx = canvas.getContext('2d', { alpha: false });
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const r1 = v => Math.round(v * 10) / 10;
+
+const prefs = Object.assign({ mode: 'native', scale: 1, fps: 10, idleFps: 2, quality: 'balanced', backEsc: true, fabY: 0.4, marks: true },
+  JSON.parse(localStorage.getItem('rdr-prefs') || '{}'));
+if (typeof rrwebReplay === 'undefined') prefs.mode = 'picture';   // player failed to load
+const savePrefs = () => localStorage.setItem('rdr-prefs', JSON.stringify(prefs));
+const serverPrefs = () => ({ mode: prefs.mode, scale: prefs.scale, fps: prefs.fps, idleFps: prefs.idleFps, quality: prefs.quality, marks: prefs.marks });
+
+let ws = null, backoff = 500, gameState = 'starting', gameMsg = '';
+let bitmap = null, frameVp = null, drawRect = null;
+const stats = { bytes: 0, frames: 0, updates: 0, rtt: null };
+
+// ------------------------------------------------------------ connection
+
+function viewportInfo() {
+  return { w: Math.round(innerWidth), h: Math.round(innerHeight), dpr: devicePixelRatio || 1 };
+}
+
+function send(m) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
+}
+
+// Set by Disconnect in the menu, until Reconnect: the page then doesn't reconnect by itself.
+let userClosed = false;
+
+function connect() {
+  if (userClosed) return;                      // a reconnect that was already scheduled
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    if (userClosed) { ws.close(); return; }    // opened just as Disconnect was pressed
+    backoff = 500;
+    waitingForSnapshot = true;
+    send({ t: 'hello', ...viewportInfo(), prefs: serverPrefs(), paused: document.hidden, ver: PAGE_VERSION });
+  };
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') onFrame(e.data);
+    else if (e.data.startsWith('{"t":"rr"')) onPageUpdate(e.data);
+    else onMessage(JSON.parse(e.data));
+  };
+  ws.onclose = async () => {
+    ws = null;
+    if (userClosed) { showDisconnected(); return; }   // Disconnect in the menu: stay off until asked
+    let authed = true;
+    try { authed = (await fetch('api/auth', { cache: 'no-store' })).status !== 401; } catch { /* offline */ }
+    if (authed) showOverlay('Reconnecting…', "Can't reach the bridge on the PC.");
+    else showOverlay('Not authorized', 'Open the link with ?t=… from the bridge once on this device.');
+    setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 8000);
+  };
+}
+
+// This page's version, written in by the bridge as it sends the page.
+const PAGE_VERSION = '__RDR_PAGE_VERSION__';
+function onMessage(m) {
+  if (m.t === 'status') {
+    // The bridge serves a different page: it was updated, or this is an old copy the phone kept.
+    // Load the current one, at a new address so that no cached copy can stand in for it. Only
+    // once per version, so a copy that somehow can't be replaced doesn't reload forever.
+    if (m.page && m.page !== PAGE_VERSION && sessionStorage.getItem('rdr-reloaded-for') !== m.page) {
+      sessionStorage.setItem('rdr-reloaded-for', m.page);
+      location.replace(`${location.pathname}?v=${encodeURIComponent(m.page)}${location.hash}`);
+      return;
+    }
+    gameState = m.state;
+    gameMsg = m.msg;
+    updateStatus();
+  } else if (m.t === 'pong') {
+    stats.rtt = Math.round(performance.now() - m.ts);
+  } else if (m.t === 'flowinfo') {
+    if (m.min > 0 && m.max >= m.min) flowLimits.set(m.node, { min: m.min, max: m.max });
+  }
+}
+
+// The ping also says what size this screen is and what size the view of the game page is drawn
+// at, so the bridge can put right a size change it missed.
+setInterval(() => send({
+  t: 'ping', ts: performance.now(), vp: viewportInfo(),
+  mirror: prefs.mode === 'native' && mirrorSize ? [mirrorSize.width, mirrorSize.height] : undefined,
+}), 3000);
+
+// ------------------------------------------------------------ native view
+// The bridge streams the game page's HTML and its changes (rrweb events); rrweb's player rebuilds
+// it here in a sandboxed iframe that the phone draws, scrolls and animates itself. Touches inside
+// it go back to the game, pinned to the element that was touched.
+
+const GAME_PLACEHOLDER = '__RDR_GAME__/';
+const GAME_BASE = location.origin + '/game/';
+const MIRROR_CSS = [
+  // No text selection or callouts on long-press; tapping must feel like the game, not a web page.
+  '*:not(input):not(textarea) { -webkit-user-select: none !important; user-select: none !important; }',
+  '* { -webkit-touch-callout: none !important; -webkit-tap-highlight-color: transparent !important; }',
+  // These change state the moment they're touched; let the game do it instead (the touch passes
+  // through to the element underneath and is sent on from there). Dropdowns are the exception:
+  // they open here, on the phone, and the choice is sent to the game.
+  'input[type=range], input[type=checkbox], input[type=radio] { pointer-events: none !important; }',
+  // Pans and pinches on a graph (the Masterpiece Archive) are the phone's own: see "graphs".
+  '.react-flow__pane { touch-action: none !important; }',
+];
+
+let replayer = null, mirrorSize = null, haveSnapshot = false, waitingForSnapshot = true;
+let focusedId = -1, touchesActive = 0, lastTouchEnd = 0, lastWheel = 0;
+const localScroll = new Map();          // rrweb node id -> when the phone last scrolled it
+
+function ensureReplayer() {
+  if (replayer) return replayer;
+  replayer = new rrwebReplay.Replayer([], {
+    root: $('#mirror'), liveMode: true, mouseTail: false, showWarning: false, showDebug: false,
+    triggerFocus: false, pauseAnimation: false, useVirtualDom: false, skipInactive: false,
+    insertStyleRules: MIRROR_CSS,
+  });
+  replayer.on('resize', d => { mirrorSize = d; layoutMirror(); });
+  replayer.on('fullsnapshot-rebuilded', () => {
+    hookMirror();
+    restoreScrollsWhenStyled();
+    haveSnapshot = true;
+    if (gameState === 'connected') hideOverlay();
+  });
+  replayer.enableInteract();
+  return replayer;
+}
+
+// rrweb restores scrolled lists as soon as it rebuilds the page, but the game's stylesheets are
+// still loading then, so nothing is scrollable yet. Restore them again once the styles are in.
+function restoreScrollsWhenStyled() {
+  const doc = replayer.iframe.contentDocument, built = performance.now();
+  const restore = () => {
+    if (!replayer || replayer.iframe.contentDocument !== doc || performance.now() - built > 4000) return;
+    if (touchesActive || performance.now() - lastTouchEnd < 1000) return;   // the user took over
+    const m = replayer.getMirror();
+    for (const id of m.getIds()) {
+      const n = m.getNode(id), a = n && m.getMeta(n)?.attributes;
+      if (!a || n.nodeType !== 1) continue;
+      if (a.rr_scrollTop && !localScroll.has(id)) n.scrollTop = a.rr_scrollTop;
+      if (a.rr_scrollLeft && !localScroll.has(id)) n.scrollLeft = a.rr_scrollLeft;
+    }
+  };
+  for (const link of doc.querySelectorAll('link[rel~="stylesheet"]')) link.addEventListener('load', restore);
+  setTimeout(restore, 400);
+  setTimeout(restore, 1500);
+}
+
+function destroyReplayer() {
+  if (!replayer) return;
+  try { replayer.destroy(); } catch { /* already gone */ }
+  replayer = null;
+  mirrorSize = null;
+  haveSnapshot = false;
+}
+
+function layoutMirror() {
+  const wrap = $('#mirror .replayer-wrapper');
+  if (!wrap || !mirrorSize) return;
+  const W = innerWidth, H = innerHeight, { width, height } = mirrorSize;
+  const s = Math.min(W / width, H / height);
+  wrap.style.width = `${width}px`;
+  wrap.style.height = `${height}px`;
+  wrap.style.transform = `translate(${(W - width * s) / 2}px, ${(H - height * s) / 2}px) scale(${s})`;
+}
+
+// Drop the game's echo of what the phone just did itself: its scroll positions arrive ~0.4 s
+// late and would yank a list back, and its copy of a text field would undo fresh keystrokes.
+function keepEvent(e) {
+  if (e.type !== 3) return true;                       // only incremental events are filtered
+  const d = e.data;
+  if (d.source === 3) {                                // scroll
+    const t = localScroll.get(d.id);
+    return !(t && performance.now() - t < 1500);
+  }
+  if (d.source === 5) return d.id !== focusedId;       // input value
+  return true;
+}
+
+function onPageUpdate(text) {
+  stats.bytes += text.length;
+  stats.updates++;
+  if (prefs.mode !== 'native' || typeof rrwebReplay === 'undefined') return;
+  const m = JSON.parse(text.split(GAME_PLACEHOLDER).join(GAME_BASE));
+  const r = ensureReplayer();
+  let flowTouched = false;
+  for (const ev of m.ev) {
+    if (ev.type === 2) {                                 // full snapshot: a fresh base
+      waitingForSnapshot = false;
+      localScroll.clear();
+      flowG = flowHold = null;
+      flowLimits.clear();
+    } else if (waitingForSnapshot && ev.type !== 4) continue;
+    if (ev.type === 5 && ev.data?.tag === 'rdr-canvas') { drawCanvas(ev.data.payload); continue; }
+    if (!keepEvent(ev)) continue;
+    if (flowHold && ev.type === 3 && ev.data.source === 0 && ev.data.attributes?.some(a => a.id === flowHold.id)) flowTouched = true;
+    try { r.getCastFn(ev, true)(); } catch (err) { console.warn('rrweb', err); }
+  }
+  if (flowHold) flowAfterUpdate(flowTouched);
+}
+
+function drawCanvas({ id, url }) {
+  const c = replayer?.getMirror().getNode(id);
+  if (!c || !c.getContext) return;
+  const img = new Image();
+  img.onload = () => {
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+  };
+  img.src = url;
+}
+
+const mirrorNodeId = n => (replayer && n ? replayer.getMirror().getId(n) : -1);
+
+// A short name for what was touched, for the bridge's input trace (it names the PC's side the same way).
+function describeEl(n) {
+  if (!n || n.nodeType !== 1) return String(n && n.nodeName || 'nothing');
+  const label = n.getAttribute('aria-label'), cls = (n.getAttribute('class') || '').trim().split(/\s+/)[0];
+  return (n.tagName.toLowerCase() + (label ? `[${label}]` : '') + (cls ? '.' + cls : '')).slice(0, 60);
+}
+
+function anchorFor(e) {
+  const t = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
+  const r = t ? t.getBoundingClientRect() : null;
+  return {
+    d: describeEl(t),
+    node: mirrorNodeId(t),
+    fx: r && r.width ? clamp((e.clientX - r.left) / r.width, 0, 1) : 0.5,
+    fy: r && r.height ? clamp((e.clientY - r.top) / r.height, 0, 1) : 0.5,
+    x: r1(e.clientX), y: r1(e.clientY),
+  };
+}
+
+// ------------------------------------------------------------ graphs (the Masterpiece Archive)
+// The archive's skill tree is a React Flow graph: its nodes sit in one element that a CSS
+// transform pans and zooms. Sent to the game, a drag or pinch would only show once the game's
+// change came back. So a touch on the graph stays here. If it moves, the phone pans and zooms its
+// own copy at once and tells the game where it is about 30 times a second (the game follows
+// through React Flow: __rdr.flow in the bridge). Until the game has caught up, the phone keeps its
+// copy where the fingers put it, over the game's late echoes. A touch that doesn't move is sent to
+// the game as a tap when it lifts. The game only builds the nodes on its own screen, so ones
+// panned into view appear once it has caught up.
+const FLOW_SLOP = 8;                     // phone px a finger may move and still be a tap
+const FLOW_SEND_MS = 33;                 // a position goes to the game at most this often
+const FLOW_HOLD_MS = 1500;               // after a gesture, how long to wait for the game to catch up
+const flowLimits = new Map();            // viewport node id -> { min, max } zoom, from the game
+let flowG = null;                        // the gesture in progress
+let flowHold = null;                     // the phone's own position, while the game catches up
+let flowFrameQueued = false, flowSendTimer = 0, flowSentAt = 0;
+let flowWhy = '';                        // why a touch on a graph just went the slow way, for the bridge's log
+
+const TRANSFORM_RE = /translate\(\s*(-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)\s*scale\(\s*([\d.e+-]+)\)/;
+function readTransform(vp) {
+  const m = TRANSFORM_RE.exec(vp.style.transform || '');
+  const t = m && { x: +m[1], y: +m[2], z: +m[3] };
+  return t && Number.isFinite(t.x) && Number.isFinite(t.y) && t.z > 0 ? t : null;
+}
+const sameTransform = (a, b) => !!a && !!b &&
+  Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.z - b.z) < 1e-3;
+
+function flowViewport(id) {
+  const n = replayer?.getMirror().getNode(id);
+  return n && n.isConnected ? n : null;
+}
+
+// Draw a position: the nodes' transform, and the dotted background, which React Flow lines up
+// with it (a pattern one grid step across, offset by the pan).
+function drawFlow(vp, pat, gap, t) {
+  vp.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.z})`;
+  if (pat && pat.isConnected && gap > 0) {
+    const s = gap * t.z;
+    pat.setAttribute('x', t.x % s);
+    pat.setAttribute('y', t.y % s);
+    pat.setAttribute('width', s);
+    pat.setAttribute('height', s);
+  }
+}
+
+const centroid = pts => ({
+  x: pts.reduce((a, p) => a + p.x, 0) / pts.length,
+  y: pts.reduce((a, p) => a + p.y, 0) / pts.length,
+});
+const spread = pts => (pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0);
+
+// A finger landed or lifted: what the fingers do from here is measured from where things are now.
+function flowRebase(vp) {
+  const g = flowG, pts = [...g.ptrs.values()];
+  g.base = (flowHold && flowHold.id === g.id && flowHold.t) || readTransform(vp);
+  g.c0 = centroid(pts);
+  g.d0 = spread(pts);
+}
+
+// The first finger of a touch on the graph itself (not on its search box, buttons or other
+// controls, which go to the game as usual), or a second finger joining one. True if it's the graph's.
+function flowDown(e) {
+  if (flowG) {
+    if (flowG.ptrs.size >= 2) return true;               // a third finger: ignored
+    const vp = flowViewport(flowG.id);
+    if (!vp) { flowG = null; return false; }
+    flowG.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    flowG.moved = true;                                   // two fingers: a pinch, never a tap
+    flowRebase(vp);
+    return true;
+  }
+  if (!replayer) return false;
+  const t = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
+  const pane = t?.closest('.react-flow__pane');
+  if (!pane || (t.closest('.nopan, .nodrag') && !t.closest('.react-flow__handle'))) return false;
+  const vp = pane.querySelector('.react-flow__viewport'), id = mirrorNodeId(vp);
+  flowWhy = mPointers.size ? 'another finger was already down' : !vp ? 'no viewport element' :
+    id < 0 ? 'viewport not in the copy' : !readTransform(vp) ? `position unreadable: ${vp.style.transform}` : '';
+  if (flowWhy) return false;
+  const f = replayer.iframe.getBoundingClientRect(), k = f.width / replayer.iframe.contentWindow.innerWidth;
+  flowG = {
+    id, ptrs: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), x0: e.clientX, y0: e.clientY,
+    anchor: anchorFor(e), slop: FLOW_SLOP / (k || 1), moved: false, long: false,
+  };
+  flowRebase(vp);
+  if (!flowLimits.has(id)) send({ t: 'mflow', node: id });   // asks the game for its zoom limits
+  return true;
+}
+
+function flowMove(e) {
+  const g = flowG, p = g && g.ptrs.get(e.pointerId);
+  if (!p) return false;
+  p.x = e.clientX;
+  p.y = e.clientY;
+  if (!g.moved && Math.hypot(p.x - g.x0, p.y - g.y0) < g.slop) return true;
+  g.moved = true;
+  if (!flowFrameQueued) {
+    flowFrameQueued = true;
+    requestAnimationFrame(() => { flowFrameQueued = false; flowFrame(); });
+  }
+  return true;
+}
+
+// Put the graph where the fingers have it: panned with the point between them, zoomed with their
+// spread (within the game's limits) around that point.
+function flowFrame() {
+  const g = flowG;
+  if (!g || !g.moved || !g.base) return;
+  const vp = flowViewport(g.id);
+  if (!vp) { flowG = null; return; }                      // the page was rebuilt mid-gesture
+  const pts = [...g.ptrs.values()], c = centroid(pts), d = spread(pts), b = g.base;
+  const lim = flowLimits.get(g.id) || { min: 0.02, max: 10 };
+  const z = clamp(g.d0 > 0 && d > 0 ? b.z * d / g.d0 : b.z, lim.min, lim.max);
+  const r = vp.parentElement.getBoundingClientRect();
+  const fx = (g.c0.x - r.left - b.x) / b.z, fy = (g.c0.y - r.top - b.y) / b.z;
+  const t = {
+    x: Math.round((c.x - r.left - fx * z) * 100) / 100,
+    y: Math.round((c.y - r.top - fy * z) * 100) / 100,
+    z: Math.round(z * 1e5) / 1e5,
+  };
+  if (!flowHold || flowHold.id !== g.id) {
+    const pat = vp.closest('.react-flow')?.querySelector('.react-flow__background pattern');
+    const w = pat ? parseFloat(pat.getAttribute('width')) : NaN;
+    flowHold = { id: g.id, pat, gap: w > 0 ? w / b.z : 0, t, echo: null, until: Infinity };
+  }
+  flowHold.t = t;
+  flowHold.until = Infinity;
+  drawFlow(vp, flowHold.pat, flowHold.gap, t);
+  if (!flowSendTimer) flowSendTimer = setTimeout(flowSend, Math.max(0, FLOW_SEND_MS - (performance.now() - flowSentAt)));
+}
+
+function flowSend(end) {
+  clearTimeout(flowSendTimer);
+  flowSendTimer = 0;
+  if (!flowHold) return;
+  flowSentAt = performance.now();
+  send({ t: 'mflow', node: flowHold.id, x: flowHold.t.x, y: flowHold.t.y, zoom: flowHold.t.z, end: end === true || undefined });
+}
+
+function flowUp(e) {
+  const g = flowG;
+  if (!g || !g.ptrs.has(e.pointerId)) return false;
+  if (g.moved) flowFrame();                               // the last bit of movement
+  g.ptrs.delete(e.pointerId);
+  if (g.ptrs.size) {                                      // a pinch down to one finger: on as a pan
+    const vp = flowViewport(g.id);
+    if (vp) flowRebase(vp); else flowG = null;
+    return true;
+  }
+  flowG = null;
+  if (g.moved) flowEnd();
+  else if (!g.long && e.type === 'pointerup') {           // it didn't move: a tap, for the game
+    send({ t: 'mtouch', type: 'start', anchor: g.anchor, points: [{ id: 0, x: r1(g.x0), y: r1(g.y0) }] });
+    send({ t: 'mtouch', type: 'end', points: [] });
+  }
+  return true;
+}
+
+// The gesture is over: send where it ended, and keep the phone's position until the game's echo
+// says it got there. If that doesn't come soon, the game's latest word goes.
+function flowEnd() {
+  flowSend(true);
+  const h = flowHold;
+  if (!h) return;
+  if (sameTransform(h.echo, h.t)) { flowHold = null; return; }
+  h.until = performance.now() + FLOW_HOLD_MS;
+  setTimeout(() => {
+    if (flowHold !== h || flowG || performance.now() < h.until) return;
+    flowHold = null;
+    const vp = flowViewport(h.id);
+    if (vp && h.echo && !sameTransform(h.echo, h.t)) drawFlow(vp, h.pat, h.gap, h.echo);
+  }, FLOW_HOLD_MS + 50);
+}
+
+// After the game's changes are drawn: one that moved the graph while the phone holds its own
+// position is the game's echo of an earlier one. Note it, and put the phone's position back.
+function flowAfterUpdate(touched) {
+  const h = flowHold, vp = flowViewport(h.id);
+  if (!vp) { flowHold = null; return; }
+  if (touched) {
+    const seen = readTransform(vp);
+    if (seen) h.echo = seen;
+    if (!flowG && h.until !== Infinity && sameTransform(seen, h.t)) { flowHold = null; return; }   // caught up
+  }
+  drawFlow(vp, h.pat, h.gap, h.t);
+}
+
+const mPointers = new Map();             // pointerId -> {id, x, y, long}
+const mFree = [0, 1, 2, 3, 4];
+let mMoveQueued = false;
+
+const mPoints = () => [...mPointers.values()].map(p => ({ id: p.id, x: r1(p.x), y: r1(p.y) }));
+
+function flushMirrorMove() {
+  if (mMoveQueued) { mMoveQueued = false; send({ t: 'mtouch', type: 'move', points: mPoints() }); }
+}
+
+const mirrorHandlers = {
+  pointerdown(e) {
+    armBack();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (prefs.marks && replayer) {
+      // e.clientX/Y are in the game page's coordinates inside the view; put the ring on the screen.
+      const f = replayer.iframe.getBoundingClientRect(), k = f.width / replayer.iframe.contentWindow.innerWidth;
+      localMark(f.left + e.clientX * k, f.top + e.clientY * k);
+    }
+    if (e.target.closest?.('select')) return;   // dropdowns open here instead
+    // The first finger of a gesture: any finger still listed is one whose release never arrived
+    // (say, the view was rebuilt mid-touch). Left in, it would turn every later tap into a
+    // two-finger touch on the PC, which taps nothing.
+    let stale = 0;
+    if (e.isPrimary && flowG) { const g = flowG; flowG = null; if (g.moved) flowEnd(); }   // likewise
+    if (e.isPrimary && mPointers.size) {
+      stale = mPointers.size;
+      mPointers.clear();
+      mFree.splice(0, mFree.length, 0, 1, 2, 3, 4);
+      send({ t: 'mtouch', type: 'cancel', points: [] });
+    }
+    flowWhy = '';
+    if (flowDown(e)) return;                     // a touch on a graph: the phone's own (see "graphs")
+    if (!mFree.length) return;
+    flushMirrorMove();
+    const first = mPointers.size === 0;
+    mPointers.set(e.pointerId, { id: mFree.shift(), x: e.clientX, y: e.clientY, long: false });
+    const anchor = first ? anchorFor(e) : undefined;
+    if (anchor && flowWhy) anchor.g = flowWhy;
+    send({ t: 'mtouch', type: 'start', anchor, points: mPoints(), stale: stale || undefined });
+  },
+  pointermove(e) {
+    if (flowMove(e)) return;
+    const p = mPointers.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (!mMoveQueued) { mMoveQueued = true; requestAnimationFrame(flushMirrorMove); }
+  },
+  pointerup(e) {
+    armBack();
+    if (flowUp(e)) return;
+    const p = mPointers.get(e.pointerId);
+    if (!p) return;
+    flushMirrorMove();
+    mPointers.delete(e.pointerId);
+    mFree.push(p.id);
+    mFree.sort();
+    // pointercancel means the phone took the gesture over as a scroll: cancel it in the game too
+    // (the scroll itself is synced separately). After a long-press the release is a cancel too.
+    send({ t: 'mtouch', type: mPointers.size ? 'move' : e.type === 'pointercancel' || p.long ? 'cancel' : 'end', points: mPoints() });
+  },
+  click(e) { e.preventDefault(); },      // no local link-following or form submits; the game decides
+  submit(e) { e.preventDefault(); },
+  dragstart(e) { e.preventDefault(); },
+  contextmenu(e) {
+    e.preventDefault();
+    if (flowG) {                                 // a long-press on a graph, unless it's being panned
+      if (flowG.moved) return;
+      flowG.long = true;
+    }
+    const p = [...mPointers.values()][0];
+    if (p) p.long = true;
+    send({ t: 'mlong', anchor: anchorFor(e) });
+    if (navigator.vibrate) navigator.vibrate(15);
+  },
+  touchstart(e) { touchesActive = e.touches.length; },
+  touchend(e) { touchesActive = e.touches.length; if (!touchesActive) lastTouchEnd = performance.now(); },
+  wheel() { lastWheel = performance.now(); },
+  scroll(e) {
+    // Only scrolls the user made here; ones the game made arrive as updates and aren't sent back.
+    const now = performance.now();
+    if (!(touchesActive > 0 || now - lastTouchEnd < 2000 || now - lastWheel < 800)) return;
+    const doc = replayer.iframe.contentDocument, t = e.target;
+    const isDoc = t === doc || t === doc.documentElement || t === doc.scrollingElement;
+    const id = mirrorNodeId(isDoc ? doc : t);
+    if (id < 0) return;
+    localScroll.set(id, now);
+    pendingScrolls.set(id, isDoc ? [doc.defaultView.scrollX, doc.defaultView.scrollY] : [t.scrollLeft, t.scrollTop]);
+    if (!scrollTimer) scrollTimer = setTimeout(flushScrolls, 60);
+  },
+  focusin(e) {
+    if (!isTextField(e.target)) return;
+    focusedId = mirrorNodeId(e.target);
+    send({ t: 'mfocus', node: focusedId });
+  },
+  focusout(e) { if (isTextField(e.target)) focusedId = -1; },
+  input(e) { if (isTextField(e.target)) send({ t: 'mvalue', node: mirrorNodeId(e.target), value: e.target.value }); },
+  change(e) {
+    const t = e.target, node = mirrorNodeId(t);
+    if (t.tagName === 'SELECT') send({ t: 'mvalue', node, value: t.value });
+    if (isTextField(t) || t.tagName === 'SELECT') send({ t: 'mchange', node });
+  },
+  keydown(e) {
+    if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); send({ t: 'key', key: e.key }); }
+  },
+};
+mirrorHandlers.pointercancel = mirrorHandlers.pointerup;
+mirrorHandlers.touchcancel = mirrorHandlers.touchend;
+const PASSIVE = new Set(['touchstart', 'touchend', 'touchcancel', 'wheel', 'scroll']);
+
+const pendingScrolls = new Map();
+let scrollTimer = null;
+function flushScrolls() {
+  scrollTimer = null;
+  for (const [node, [x, y]] of pendingScrolls) send({ t: 'mscroll', node, x: Math.round(x), y: Math.round(y) });
+  pendingScrolls.clear();
+}
+
+const TEXT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', '']);
+function isTextField(el) {
+  return !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_TYPES.has(el.type)));
+}
+
+// A full snapshot rebuilds the iframe's document with document.open(), which drops listeners.
+function hookMirror() {
+  const doc = replayer.iframe.contentDocument;
+  for (const [type, fn] of Object.entries(mirrorHandlers)) {
+    const opts = { capture: true, passive: PASSIVE.has(type) };
+    doc.removeEventListener(type, fn, opts);
+    doc.addEventListener(type, fn, opts);
+  }
+}
+
+// ------------------------------------------------------------ picture view (frames)
+
+let decoding = false, queued = null;
+
+function onFrame(buf) {
+  stats.bytes += buf.byteLength;
+  stats.frames++;
+  if (prefs.mode !== 'picture') return;
+  if (decoding) { queued = buf; return; }
+  decode(buf);
+}
+
+async function decode(buf) {
+  decoding = true;
+  try {
+    const head = new DataView(buf, 0, 8);
+    const vp = { w: head.getUint16(0, true), h: head.getUint16(2, true) };
+    const type = head.getUint8(4) === 1 ? 'image/webp' : 'image/jpeg';
+    const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 8)], { type }));
+    if (bitmap) bitmap.close();
+    bitmap = bmp;
+    frameVp = vp;
+    draw();
+    if (gameState === 'connected') hideOverlay();
+  } catch (e) { /* skip a bad frame */ }
+  decoding = false;
+  if (queued) { const b = queued; queued = null; decode(b); }
+}
+
+function draw() {
+  const dpr = devicePixelRatio || 1, W = innerWidth, H = innerHeight;
+  const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, bw, bh);
+  if (!bitmap || !frameVp) return;
+  const aspect = frameVp.w / frameVp.h;
+  let dw = W, dh = W / aspect;
+  if (dh > H) { dh = H; dw = H * aspect; }
+  drawRect = { dx: (W - dw) / 2, dy: (H - dh) / 2, dw, dh };
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, drawRect.dx * dpr, drawRect.dy * dpr, dw * dpr, dh * dpr);
+}
+
+// ------------------------------------------------------------ touch → game (picture view)
+
+const pointers = new Map();          // pointerId -> {id, x, y, sx, sy, long}
+const freeIds = [0, 1, 2, 3, 4];
+let moveQueued = false;
+const LONG_PRESS_MS = 500, LONG_PRESS_SLOP = 10;
+let longPressTimer = null;
+
+function cancelLongPress() {
+  clearTimeout(longPressTimer);
+  longPressTimer = null;
+}
+
+function toPage(e) {
+  if (!drawRect || !frameVp) return null;
+  return {
+    x: clamp((e.clientX - drawRect.dx) / drawRect.dw * frameVp.w, 0, frameVp.w - 1),
+    y: clamp((e.clientY - drawRect.dy) / drawRect.dh * frameVp.h, 0, frameVp.h - 1),
+  };
+}
+
+function sendTouch(type) {
+  send({ t: 'touch', type, points: [...pointers.values()].map(p => ({ id: p.id, x: r1(p.x), y: r1(p.y) })) });
+}
+
+function flushMove() {
+  if (moveQueued) { moveQueued = false; sendTouch('move'); }
+}
+
+canvas.addEventListener('pointerdown', e => {
+  armBack();
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (prefs.marks) localMark(e.clientX, e.clientY);
+  const p = toPage(e);
+  if (!p || !freeIds.length) return;
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  flushMove();
+  const ptr = { id: freeIds.shift(), ...p, sx: e.clientX, sy: e.clientY, long: false };
+  pointers.set(e.pointerId, ptr);
+  sendTouch('start');
+  cancelLongPress();
+  if (pointers.size === 1) {
+    // Holding one finger still: send a long-press (the game opens context actions on it).
+    longPressTimer = setTimeout(() => {
+      longPressTimer = null;
+      if (pointers.get(e.pointerId) !== ptr) return;
+      ptr.long = true;
+      send({ t: 'longpress', x: r1(ptr.x), y: r1(ptr.y) });
+      if (navigator.vibrate) navigator.vibrate(15);
+    }, LONG_PRESS_MS);
+  }
+});
+
+canvas.addEventListener('pointermove', e => {
+  const ptr = pointers.get(e.pointerId);
+  const p = ptr && toPage(e);
+  if (!p) return;
+  if (longPressTimer && Math.hypot(e.clientX - ptr.sx, e.clientY - ptr.sy) > LONG_PRESS_SLOP) cancelLongPress();
+  ptr.x = p.x;
+  ptr.y = p.y;
+  if (!moveQueued) {
+    moveQueued = true;
+    requestAnimationFrame(flushMove);
+  }
+});
+
+function pointerUp(e) {
+  const ptr = pointers.get(e.pointerId);
+  if (!ptr) return;
+  cancelLongPress();
+  flushMove();
+  pointers.delete(e.pointerId);
+  freeIds.push(ptr.id);
+  freeIds.sort();
+  // Lifting one finger of several: a move without it releases just that one. After a long-press
+  // the release is a cancel, as on a phone, so the game doesn't also see a tap.
+  sendTouch(pointers.size ? 'move' : e.type === 'pointercancel' || ptr.long ? 'cancel' : 'end');
+}
+canvas.addEventListener('pointerup', pointerUp);
+canvas.addEventListener('pointercancel', pointerUp);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+canvas.addEventListener('wheel', e => {
+  const p = toPage(e);
+  if (p) send({ t: 'wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
+  e.preventDefault();
+}, { passive: false });
+
+function pressKey(key) {
+  send({ t: 'key', key });
+}
+document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => pressKey(b.dataset.key)));
+
+// ------------------------------------------------------------ Android back gesture → Esc
+
+// Chrome skips Back over history entries the page added without a user gesture, credits only one
+// entry per gesture, and counts a touch as a gesture only when the finger lifts (never for a
+// swipe). So one entry is added per tap, key or click, and none from the Back itself: Back works
+// once per tap, and a second Back with no tap in between leaves the page.
+function armBack() {
+  if (!prefs.backEsc || history.state?.rdr) return;
+  if (navigator.userActivation && !navigator.userActivation.isActive) return;
+  history.pushState({ rdr: 1 }, '');
+}
+addEventListener('popstate', () => {
+  if (!prefs.backEsc) return;
+  if ($('#sheet').classList.contains('open')) closeSheet();
+  else if (!$('#kbd').hidden) $('#kbd').hidden = true;
+  else pressKey('Escape');
+});
+for (const type of ['pointerup', 'click', 'keydown']) addEventListener(type, armBack, true);
+
+// ------------------------------------------------------------ size changes, visibility
+
+let resizeTimer = null;
+addEventListener('resize', () => {
+  draw();
+  layoutMirror();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => send({ t: 'resize', ...viewportInfo() }), 250);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) send({ t: 'pause' });
+  else {
+    waitingForSnapshot = true;     // updates stopped while hidden; the bridge sends a fresh snapshot
+    send({ t: 'resize', ...viewportInfo() });
+    send({ t: 'resume' });
+  }
+});
+
+// ------------------------------------------------------------ overlay + status
+
+function showOverlay(title, msg, launch = false) {
+  $('#ovTitle').textContent = title;
+  $('#ovMsg').textContent = msg || '';
+  $('#ovLaunch').hidden = !launch;
+  $('#ovReconnect').hidden = true;
+  $('#overlay').hidden = false;
+  $('#fab').classList.add('warn');
+}
+
+function hideOverlay() {
+  $('#overlay').hidden = true;
+  $('#fab').classList.remove('warn');
+}
+
+const haveView = () => (prefs.mode === 'native' ? haveSnapshot : !!bitmap);
+
+function updateStatus() {
+  $('#stGame').textContent = gameState === 'connected' ? 'Game connected' : 'Game not connected';
+  $('#btnLaunch').hidden = gameState !== 'not-running';
+  if (gameState === 'connected') {
+    if (haveView()) hideOverlay(); else showOverlay("Waiting for the game's screen…", '');
+  } else {
+    showOverlay(gameState === 'not-running' ? 'Game not running' : 'Game not reachable', gameMsg,
+      gameState === 'not-running');
+  }
+}
+
+function launch(btn) {
+  send({ t: 'launch' });
+  btn.textContent = 'Launching…';
+  setTimeout(() => { btn.textContent = 'Launch game'; }, 15000);
+}
+$('#ovLaunch').addEventListener('click', e => launch(e.currentTarget));
+
+// Disconnect: the bridge puts the game on the PC back to its normal layout at once (rather than a
+// minute after the phone goes quiet) and closes the connection. Reopening the app connects again.
+function showDisconnected() {
+  showOverlay('Disconnected', 'The game on your PC is back to its normal layout.');
+  $('#ovReconnect').hidden = false;
+}
+$('#btnDisconnect').addEventListener('click', () => {
+  closeSheet();
+  userClosed = true;
+  send({ t: 'release' });
+  setTimeout(() => { if (ws) ws.close(); }, 3000);   // the bridge closes it; this is in case it can't
+  showDisconnected();
+});
+$('#ovReconnect').addEventListener('click', () => {
+  userClosed = false;
+  backoff = 500;
+  showOverlay('Connecting…', '');
+  if (!ws) connect();
+});
+$('#btnLaunch').addEventListener('click', e => launch(e.currentTarget));
+
+setInterval(() => {
+  const kb = stats.bytes / 1024;
+  const rate = prefs.mode === 'native' ? `${stats.updates} upd/s` : `${stats.frames} fps`;
+  $('#stNet').textContent = `${rate} · ${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB/s` +
+    (stats.rtt != null ? ` · ${stats.rtt} ms` : '');
+  stats.bytes = 0;
+  stats.frames = 0;
+  stats.updates = 0;
+}, 1000);
+
+// ------------------------------------------------------------ menu
+
+function openSheet() { $('#sheet').classList.add('open'); }
+function closeSheet() { $('#sheet').classList.remove('open'); }
+$('#btnClose').addEventListener('click', closeSheet);
+
+const fab = $('#fab');
+fab.style.top = `${clamp(prefs.fabY, 0.05, 0.9) * 100}%`;
+let fabDrag = null;
+fab.addEventListener('pointerdown', e => {
+  armBack();
+  fab.setPointerCapture(e.pointerId);
+  fabDrag = { y0: e.clientY, top0: fab.offsetTop, moved: false };
+});
+fab.addEventListener('pointermove', e => {
+  if (!fabDrag) return;
+  const dy = e.clientY - fabDrag.y0;
+  if (Math.abs(dy) > 8) fabDrag.moved = true;
+  if (fabDrag.moved) fab.style.top = `${clamp(fabDrag.top0 + dy, 10, innerHeight - 44)}px`;
+});
+fab.addEventListener('pointerup', () => {
+  if (!fabDrag) return;
+  if (fabDrag.moved) {
+    prefs.fabY = fab.offsetTop / innerHeight;
+    savePrefs();
+  } else {
+    $('#sheet').classList.contains('open') ? closeSheet() : openSheet();
+  }
+  fabDrag = null;
+});
+
+function applyMode() {
+  document.body.classList.toggle('native', prefs.mode === 'native');
+  document.body.classList.toggle('picture', prefs.mode === 'picture');
+  if (prefs.mode === 'native') waitingForSnapshot = true;
+  else destroyReplayer();
+  updateStatus();
+}
+
+function pushPrefs() {
+  savePrefs();
+  send({ t: 'prefs', prefs: serverPrefs() });
+  renderPrefs();
+}
+
+function renderPrefs() {
+  $('#inScale').value = Math.round(prefs.scale * 100);
+  $('#lblScale').textContent = `${Math.round(prefs.scale * 100)}%`;
+  document.querySelectorAll('#segMode button[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === prefs.mode));
+  document.querySelectorAll('#segFps button').forEach(b => b.classList.toggle('on', +b.dataset.v === prefs.fps));
+  document.querySelectorAll('#segIdle button').forEach(b => b.classList.toggle('on', +b.dataset.v === prefs.idleFps));
+  document.querySelectorAll('#segQ button').forEach(b => b.classList.toggle('on', b.dataset.v === prefs.quality));
+  $('#inBack').checked = prefs.backEsc;
+  $('#inMarks').checked = prefs.marks;
+}
+
+$('#inScale').addEventListener('input', e => { $('#lblScale').textContent = `${e.target.value}%`; });
+$('#inScale').addEventListener('change', e => { prefs.scale = +e.target.value / 100; pushPrefs(); });
+document.querySelectorAll('#segMode button[data-v]').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.v === 'native' && typeof rrwebReplay === 'undefined') return;
+  if (prefs.mode === b.dataset.v) return;
+  prefs.mode = b.dataset.v;
+  applyMode();
+  pushPrefs();
+}));
+$('#btnResync').addEventListener('click', () => {
+  waitingForSnapshot = true;
+  send({ t: 'snapshot' });
+  closeSheet();
+});
+document.querySelectorAll('#segFps button').forEach(b =>
+  b.addEventListener('click', () => { prefs.fps = +b.dataset.v; pushPrefs(); }));
+document.querySelectorAll('#segIdle button').forEach(b =>
+  b.addEventListener('click', () => { prefs.idleFps = +b.dataset.v; pushPrefs(); }));
+document.querySelectorAll('#segQ button').forEach(b =>
+  b.addEventListener('click', () => { prefs.quality = b.dataset.v; pushPrefs(); }));
+$('#inBack').addEventListener('change', e => { prefs.backEsc = e.target.checked; savePrefs(); });
+$('#inMarks').addEventListener('change', e => { prefs.marks = e.target.checked; pushPrefs(); });
+
+// Tap marks, this side: a blue ring where the phone registered the finger (x, y in the page's
+// own coordinates). The red ones come from the game page itself, inside the view.
+function localMark(x, y) {
+  const d = document.createElement('div');
+  d.className = 'tapmark';
+  d.style.left = `${x}px`;
+  d.style.top = `${y}px`;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 1500);
+}
+
+$('#btnFull').addEventListener('click', async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  } catch { /* not allowed here */ }
+  closeSheet();
+});
+
+// ------------------------------------------------------------ text entry (picture view fallback)
+
+$('#btnKbd').addEventListener('click', () => {
+  closeSheet();
+  $('#kbd').hidden = false;
+  $('#kbdIn').focus();
+});
+$('#kbdSend').addEventListener('click', () => {
+  const text = $('#kbdIn').value;
+  if (text) send({ t: 'text', text });
+  $('#kbdIn').value = '';
+  $('#kbdIn').focus();
+});
+$('#kbdIn').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('#kbdSend').click(); }
+});
+$('#kbdDone').addEventListener('click', () => { $('#kbd').hidden = true; });
+
+renderPrefs();
+applyMode();
+connect();
+</script>
+</body>
+</html>

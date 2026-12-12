@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#111"/>
+  <rect x="150" y="70" width="212" height="372" rx="34" fill="none" stroke="#e9e0cc" stroke-width="22"/>
+  <text x="256" y="300" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900"
+        font-size="112" fill="#e9e0cc">RD</text>
+  <path d="M190 360 L322 352" stroke="#c0503c" stroke-width="14" stroke-linecap="round"/>
+</svg>

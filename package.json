@@ -1,0 +1,19 @@
+{
+  "name": "rejected-draft-remote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Play Rejected Draft (running on this PC) from a phone browser, using the game's own mobile layout.",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@rrweb/record": "^2.4.0",
+    "@rrweb/replay": "^2.4.0",
+    "ws": "^8.18.0"
+  }
+}

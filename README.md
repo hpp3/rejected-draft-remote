@@ -39,7 +39,8 @@ The phone then shows the game in one of two ways (menu → **Display**):
     the PC. Scrolling happens on the phone and the PC follows. Each tap also carries where the
     phone's lists are scrolled, and the PC's are set to match first, so a tap lands on what you
     see even if the two had drifted apart.
-  - Text fields and dropdowns use the phone's own keyboard and pickers, and send what you choose.
+  - Text fields, dropdowns and sliders use the phone's own keyboard, pickers and slider, and send
+    what you choose.
   - The game is still running on the PC: every number and timer is the PC's.
 - **Picture**: WebP screenshots at the phone's resolution, with touches replayed as real touch
   events. Use it if something looks wrong in native mode.
@@ -130,6 +131,8 @@ full-screen app, but the Fullscreen button still works.
   short buzz.
 - **Text fields and dropdowns** (native mode) open the phone's keyboard or picker directly. The
   Keyboard button works in both modes.
+- **Sliders** (native mode) move on the phone as you drag, and the game follows as the value
+  changes. Their grab area is taller than the game's thin tracks, so a finger near one catches it.
 - **Android back gesture** sends Esc to the game; you can turn this off in the menu. In fullscreen,
   the first back press leaves fullscreen.
   - Chrome lets a page catch only one back press per tap: press Back twice without touching the

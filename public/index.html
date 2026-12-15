@@ -220,7 +220,13 @@ const MIRROR_CSS = [
   // These change state the moment they're touched; let the game do it instead (the touch passes
   // through to the element underneath and is sent on from there). Dropdowns are the exception:
   // they open here, on the phone, and the choice is sent to the game.
-  'input[type=range], input[type=checkbox], input[type=radio] { pointer-events: none !important; }',
+  'input[type=checkbox], input[type=radio] { pointer-events: none !important; }',
+  // Sliders too are dragged here, on the phone, and their value is sent as it changes: a drag sent
+  // to the PC would lag, and the game's are thin (6 px) tracks that a finger mostly misses. The
+  // padding gives a finger-sized grab area; the negative margin keeps the layout as the game's.
+  'input[type=range] { touch-action: pan-y !important; box-sizing: content-box !important;' +
+    ' padding-top: 12px !important; padding-bottom: 12px !important; margin-top: -12px !important;' +
+    ' margin-bottom: -12px !important; background-clip: content-box !important; }',
   // Pans and pinches on a graph (the Masterpiece Archive) are the phone's own: see "graphs".
   '.react-flow__pane { touch-action: none !important; }',
 ];
@@ -228,6 +234,7 @@ const MIRROR_CSS = [
 let replayer = null, mirrorSize = null, haveSnapshot = false, waitingForSnapshot = true;
 let focusedId = -1, touchesActive = 0, lastTouchEnd = 0, lastWheel = 0;
 const localScroll = new Map();          // rrweb node id -> when the phone last scrolled it
+const localValue = new Map();           // rrweb node id -> when the phone last moved that slider
 
 function ensureReplayer() {
   if (replayer) return replayer;
@@ -294,7 +301,10 @@ function keepEvent(e) {
     const t = localScroll.get(d.id);
     return !(t && performance.now() - t < 1500);
   }
-  if (d.source === 5) return d.id !== focusedId;       // input value
+  if (d.source === 5) {                                // input value
+    const t = localValue.get(d.id);
+    return d.id !== focusedId && !(t && performance.now() - t < 1500);
+  }
   return true;
 }
 
@@ -309,6 +319,7 @@ function onPageUpdate(text) {
     if (ev.type === 2) {                                 // full snapshot: a fresh base
       waitingForSnapshot = false;
       localScroll.clear();
+      localValue.clear();
       flowG = flowHold = null;
       flowLimits.clear();
     } else if (waitingForSnapshot && ev.type !== 4) continue;
@@ -578,7 +589,7 @@ const mirrorHandlers = {
       const f = replayer.iframe.getBoundingClientRect(), k = f.width / replayer.iframe.contentWindow.innerWidth;
       localMark(f.left + e.clientX * k, f.top + e.clientY * k);
     }
-    if (e.target.closest?.('select')) return;   // dropdowns open here instead
+    if (e.target.closest?.('select') || isRange(e.target)) return;   // dropdowns and sliders work here instead
     // The first finger of a gesture: any finger still listed is one whose release never arrived
     // (say, the view was rebuilt mid-touch). Left in, it would turn every later tap into a
     // two-finger touch on the PC, which taps nothing.
@@ -659,11 +670,18 @@ const mirrorHandlers = {
     send({ t: 'mfocus', node: focusedId });
   },
   focusout(e) { if (isTextField(e.target)) focusedId = -1; },
-  input(e) { if (isTextField(e.target)) send({ t: 'mvalue', node: mirrorNodeId(e.target), value: e.target.value }); },
+  input(e) {
+    const t = e.target;
+    if (!isTextField(t) && !isRange(t)) return;
+    const node = mirrorNodeId(t);
+    if (isRange(t)) localValue.set(node, performance.now());
+    send({ t: 'mvalue', node, value: t.value });
+  },
   change(e) {
     const t = e.target, node = mirrorNodeId(t);
-    if (t.tagName === 'SELECT') send({ t: 'mvalue', node, value: t.value });
-    if (isTextField(t) || t.tagName === 'SELECT') send({ t: 'mchange', node });
+    if (t.tagName === 'SELECT' || isRange(t)) send({ t: 'mvalue', node, value: t.value });
+    if (isRange(t)) localValue.set(node, performance.now());
+    if (isTextField(t) || t.tagName === 'SELECT' || isRange(t)) send({ t: 'mchange', node });
   },
   keydown(e) {
     if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); send({ t: 'key', key: e.key }); }
@@ -684,6 +702,9 @@ function flushScrolls() {
 const TEXT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', '']);
 function isTextField(el) {
   return !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_TYPES.has(el.type)));
+}
+function isRange(el) {
+  return !!el && el.tagName === 'INPUT' && el.type === 'range';
 }
 
 // A full snapshot rebuilds the iframe's document with document.open(), which drops listeners.

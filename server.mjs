@@ -865,7 +865,9 @@ function pageAgent(version) {
       el.dispatchEvent(new Event('input', { bubbles: true }));
     },
     change(id) {
-      element(id)?.dispatchEvent(new Event('change', { bubbles: true }));
+      const el = element(id);
+      el?.dispatchEvent(new Event('change', { bubbles: true }));
+      return el && el.type === 'range' ? { d: describe(el), v: el.value } : null;
     },
     focus(id) {
       element(id)?.focus?.({ preventScroll: true });
@@ -1192,9 +1194,11 @@ async function nativeInput(v, m) {
     case 'mvalue':
       await evalPage(cdp, `__rdr.value(${nid(m.node)}, ${JSON.stringify(String(m.value ?? '').slice(0, 2000))})`);
       break;
-    case 'mchange':
-      await evalPage(cdp, `__rdr.change(${nid(m.node)})`);
+    case 'mchange': {
+      const r = await evalPage(cdp, `__rdr.change(${nid(m.node)})`);
+      if (r) log(`slider: phone set ${traceText(r.d)} to ${traceText(r.v)}`);
       break;
+    }
     case 'mfocus':
       await evalPage(cdp, `__rdr.focus(${nid(m.node)})`);
       break;

@@ -350,7 +350,26 @@ function anchorFor(e) {
     fx: r && r.width ? clamp((e.clientX - r.left) / r.width, 0, 1) : 0.5,
     fy: r && r.height ? clamp((e.clientY - r.top) / r.height, 0, 1) : 0.5,
     x: r1(e.clientX), y: r1(e.clientY),
+    s: scrollsAround(t),
   };
+}
+
+// The scroll positions of the lists an element sits in, and of the page: [rrweb id, x, y] each.
+// The bridge sets the PC's to match before it aims a touch, so it lands where the phone shows it.
+function scrollsAround(t) {
+  const out = [];
+  if (!t || !replayer) return out;
+  const doc = replayer.iframe.contentDocument, win = doc.defaultView;
+  for (let a = t.parentElement; a && a !== doc.body && a !== doc.documentElement && out.length < 6; a = a.parentElement) {
+    if (a.scrollHeight <= a.clientHeight && a.scrollWidth <= a.clientWidth) continue;
+    const cs = win.getComputedStyle(a);
+    if (!/(auto|scroll|overlay)/.test(cs.overflowY + ' ' + cs.overflowX)) continue;
+    const id = mirrorNodeId(a);
+    if (id >= 0) out.push([id, Math.round(a.scrollLeft), Math.round(a.scrollTop)]);
+  }
+  const id = mirrorNodeId(doc);
+  if (id >= 0) out.push([id, Math.round(win.scrollX), Math.round(win.scrollY)]);
+  return out;
 }
 
 // ------------------------------------------------------------ graphs (the Masterpiece Archive)
@@ -621,12 +640,15 @@ const mirrorHandlers = {
   wheel() { lastWheel = performance.now(); },
   scroll(e) {
     // Only scrolls the user made here; ones the game made arrive as updates and aren't sent back.
+    // A fling can coast on for seconds after the finger lifts: a list the user scrolled moments
+    // ago is still theirs, so its last position (where it stops) reaches the PC too.
     const now = performance.now();
-    if (!(touchesActive > 0 || now - lastTouchEnd < 2000 || now - lastWheel < 800)) return;
     const doc = replayer.iframe.contentDocument, t = e.target;
     const isDoc = t === doc || t === doc.documentElement || t === doc.scrollingElement;
     const id = mirrorNodeId(isDoc ? doc : t);
     if (id < 0) return;
+    const coasting = now - (localScroll.get(id) ?? -1e9) < 250;
+    if (!(touchesActive > 0 || now - lastTouchEnd < 2000 || now - lastWheel < 800 || coasting)) return;
     localScroll.set(id, now);
     pendingScrolls.set(id, isDoc ? [doc.defaultView.scrollX, doc.defaultView.scrollY] : [t.scrollLeft, t.scrollTop]);
     if (!scrollTimer) scrollTimer = setTimeout(flushScrolls, 60);

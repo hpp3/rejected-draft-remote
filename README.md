@@ -36,7 +36,9 @@ The phone then shows the game in one of two ways (menu → **Display**):
   - The phone rebuilds the page from that record, loading the game's own stylesheets and images
     from the bridge, which reads them straight out of the game's install folder.
   - A tap is sent as "this spot on this element", and the bridge finds where that element is on
-    the PC. Scrolling happens on the phone and the PC follows.
+    the PC. Scrolling happens on the phone and the PC follows. Each tap also carries where the
+    phone's lists are scrolled, and the PC's are set to match first, so a tap lands on what you
+    see even if the two had drifted apart.
   - Text fields and dropdowns use the phone's own keyboard and pickers, and send what you choose.
   - The game is still running on the PC: every number and timer is the PC's.
 - **Picture**: WebP screenshots at the phone's resolution, with touches replayed as real touch

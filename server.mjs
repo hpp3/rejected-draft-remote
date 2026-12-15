@@ -790,10 +790,26 @@ function pageAgent(version) {
       canvasSent = new WeakMap();
       if (stop) R.record.takeFullSnapshot();
     },
-    // Where to touch an element the phone touched at a fraction (fx, fy) of its box.
-    point(id, fx, fy) {
+    // Where to touch an element the phone touched at a fraction (fx, fy) of its box. (ax, ay) is
+    // where the finger is on the phone, and scrolls the phone's scroll positions of the lists
+    // around it ([id, x, y] each): the PC's lists are set to match first, so the element is where
+    // the phone shows it even if a fling's end never reached the PC.
+    point(id, fx, fy, ax, ay, scrolls) {
       const el = element(id);
       if (!el || !el.isConnected || el === document.documentElement || el === document.body) return null;
+      let synced = 0, aligned = false;
+      for (const [sid, sx, sy] of Array.isArray(scrolls) ? scrolls : []) {
+        const n = node(sid);
+        if (n && n.nodeType === 9) {
+          if (Math.abs(scrollX - sx) > 1 || Math.abs(scrollY - sy) > 1) { scrollTo(sx, sy); synced++; }
+        } else if (n && n.nodeType === 1 && n.contains(el)) {
+          if (Math.abs(n.scrollLeft - sx) > 1 || Math.abs(n.scrollTop - sy) > 1) {
+            n.scrollLeft = sx;
+            n.scrollTop = sy;
+            synced++;
+          }
+        }
+      }
       const vw = innerWidth, vh = innerHeight;
       let r = el.getBoundingClientRect();
       if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) {
@@ -807,13 +823,33 @@ function pageAgent(version) {
       };
       let x = cx(r.left + fx * r.width), y = cy(r.top + fy * r.height);
       let ok = hits(x, y);
+      // Still covered: the spot may be scrolled out of a list's visible part (under a header,
+      // say) while still on screen. Scroll the lists around it so the spot is under the finger.
+      if (!ok && Number.isFinite(ax) && Number.isFinite(ay)) {
+        let dx = r.left + fx * r.width - ax, dy = r.top + fy * r.height - ay;
+        const scrollsOn = (a, axis) => /(auto|scroll|overlay)/.test(getComputedStyle(a)[axis === 'y' ? 'overflowY' : 'overflowX']) &&
+          (axis === 'y' ? a.scrollHeight > a.clientHeight : a.scrollWidth > a.clientWidth);
+        for (let a = el.parentElement; a && a !== document.body && (Math.abs(dx) > 1 || Math.abs(dy) > 1); a = a.parentElement) {
+          if (Math.abs(dy) > 1 && scrollsOn(a, 'y')) { const b = a.scrollTop; a.scrollTop = b + dy; dy -= a.scrollTop - b; }
+          if (Math.abs(dx) > 1 && scrollsOn(a, 'x')) { const b = a.scrollLeft; a.scrollLeft = b + dx; dx -= a.scrollLeft - b; }
+        }
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) scrollBy(dx, dy);
+        const r2 = el.getBoundingClientRect();
+        if (r2.top !== r.top || r2.left !== r.left) {
+          r = r2;
+          x = cx(r.left + fx * r.width);
+          y = cy(r.top + fy * r.height);
+          ok = hits(x, y);
+          aligned = true;
+        }
+      }
       // Something covers that spot here: try the middle, but only of a small element (a button,
       // say). The middle of a big panel can be far from where the finger was.
       if (!ok && r.width * r.height <= 200 * 200) {
         const mx = cx(r.left + r.width / 2), my = cy(r.top + r.height / 2);
         if (hits(mx, my)) { x = mx; y = my; ok = true; }
       }
-      return { x, y, ok, el: describe(el), hit: describe(document.elementFromPoint(x, y)) };
+      return { x, y, ok, synced, aligned, el: describe(el), hit: describe(document.elementFromPoint(x, y)) };
     },
     hitAt(x, y) { return describe(document.elementFromPoint(x, y)); },
     scroll(id, x, y) {
@@ -1076,8 +1112,10 @@ async function traceTap(cdp, m, p, w, h) {
     (m.stale ? `, cleared ${nid(m.stale)} stuck finger(s) first` : '') +
     (a.g ? `; a touch on a graph, sent the slow way because: ${traceText(a.g)}` : '');
   if (p) {
+    const lined = (p.synced ? `; first scrolled ${p.synced} list(s) on the PC to where the phone has them` : '') +
+      (p.aligned ? '; first scrolled the PC so that spot is under the finger, as on the phone' : '');
     log(`tap: phone touched ${phone} → PC touched ${traceText(p.hit)} at ${Math.round(p.x)},${Math.round(p.y)}` +
-      (p.ok ? '' : ` (not ${traceText(p.el)}, which is covered there)`) + extra);
+      (p.ok ? '' : ` (not ${traceText(p.el)}, which is covered there)`) + lined + extra);
   } else {
     const x = clamp(a.x, 0, w - 1), y = clamp(a.y, 0, h - 1);
     const hit = await evalPage(cdp, `__rdr.hitAt(${x}, ${y})`).catch(() => null);
@@ -1088,7 +1126,12 @@ async function traceTap(cdp, m, p, w, h) {
 
 async function anchorPoint(cdp, a) {
   if (!a || !Number.isFinite(+a.node) || +a.node < 0) return null;
-  const p = await evalPage(cdp, `__rdr.point(${nid(a.node)}, ${frac(a.fx)}, ${frac(a.fy)})`).catch(() => null);
+  const pos = x => Math.round(clamp(x, -1e5, 1e5));
+  const scrolls = (Array.isArray(a.s) ? a.s : []).slice(0, 8)
+    .filter(s => Array.isArray(s) && s.length === 3)
+    .map(([id, x, y]) => [nid(id), Math.round(clamp(x, 0, 1e7)), Math.round(clamp(y, 0, 1e7))]);
+  const p = await evalPage(cdp, `__rdr.point(${nid(a.node)}, ${frac(a.fx)}, ${frac(a.fy)}, ` +
+    `${pos(a.x)}, ${pos(a.y)}, ${JSON.stringify(scrolls)})`).catch(() => null);
   return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null;
 }
 

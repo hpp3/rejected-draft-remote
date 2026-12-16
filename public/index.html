@@ -182,16 +182,22 @@ function connect() {
     if (ws !== sock) return;                   // replaced already (see checkConnection)
     ws = null;
     if (userClosed) { showDisconnected(); return; }   // Disconnect in the menu: stay off until asked
+    // In the background nothing is shown or sent, and the phone soon drops any connection it makes
+    // there: wait for the page to come back instead (checkConnection then reconnects at once).
+    if (document.hidden) return;
     // (Not for long: on a network that is coming back, this can hang instead of failing.)
     let authed = true;
     try {
       authed = (await fetch('api/auth', { cache: 'no-store', signal: AbortSignal.timeout(3000) })).status !== 401;
     } catch { /* offline, or no answer yet */ }
-    if (ws || userClosed) return;              // reconnected meanwhile (the page came back)
+    if (ws || userClosed || document.hidden) return;   // reconnected meanwhile, or went to the background
     if (authed) showOverlay('Reconnecting…', "Can't reach the bridge on the PC.");
     else showOverlay('Not authorized', 'Open the link with ?t=… from the bridge once on this device.');
     clearTimeout(reconnectTimer);
-    reconnectTimer = setTimeout(connect, document.hidden ? backoff : Math.min(backoff, 2000));
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = 0;
+      if (!document.hidden) connect();
+    }, Math.min(backoff, 2000));
     backoff = Math.min(backoff * 2, 8000);
   };
 }

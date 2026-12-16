@@ -153,10 +153,10 @@ full-screen app, but the Fullscreen button still works.
   a glossary card the bridge makes the page read as narrow while the tap is handled.
 - If a screen draws on a canvas, native mode shows the canvas as a picture refreshed twice a
   second. (No screen seen so far uses one.)
-- When the page is in the background, the PC stops sending, so it uses no data. Coming back to it
-  reconnects at once (it doesn't wait out a retry delay that grew while the phone was away). A
-  connection that died meanwhile but still looks open is replaced within 8 seconds, and an attempt
-  that hangs (no answer, no error) is given up after 6 and tried again.
+- When the page is in the background, the PC stops sending, so it uses no data, and if the
+  connection drops meanwhile the page doesn't try again until you come back to it. Coming back
+  reconnects at once. A connection that died meanwhile but still looks open is replaced within 8
+  seconds, and an attempt that hangs (no answer, no error) is given up after 6 and tried again.
 - Scrolling is the phone's own: the PC follows where you scroll and doesn't send those positions
   back (a slow phone could apply one late and jump back), and the phone doesn't take a scroll the
   game made for one of yours.

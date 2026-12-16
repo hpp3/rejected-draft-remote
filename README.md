@@ -128,7 +128,9 @@ full-screen app, but the Fullscreen button still works.
     disconnected until you press **Reconnect** or reopen the app.
 - **Tap, drag to scroll, and long-press** work as on the mobile web version. On a long-press, held
   half a second, the game gets the context action a phone would send, and the phone gives a
-  short buzz.
+  short buzz. (It reaches the game as a right-click, after which the bridge moves the PC's mouse
+  pointer off the page: left resting on a card, it would keep "hovering" whatever scrolled under
+  it, so glossary cards would show their details on their own.)
 - **Text fields and dropdowns** (native mode) open the phone's keyboard or picker directly. The
   Keyboard button works in both modes.
 - **Sliders** (native mode) move on the phone as you drag, and the game follows as the value

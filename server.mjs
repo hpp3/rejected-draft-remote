@@ -289,7 +289,10 @@ async function applyState() {
       });
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       if (before) await measureZoom(cdp, before);
-      if (!game.emuKey) log(`emulating a ${want.w}x${want.h} phone screen (PC window shows the phone layout)`);
+      if (!game.emuKey) {
+        log(`emulating a ${want.w}x${want.h} phone screen (PC window shows the phone layout)`);
+        await parkMouse(cdp);
+      }
       game.emu = want;
       game.emuKey = key;
       lastData = null;
@@ -432,6 +435,14 @@ function unzoom(params) {
   if (Array.isArray(out.touchPoints)) out.touchPoints = out.touchPoints.map(p => ({ ...p, x: p.x / z, y: p.y / z }));
   return out;
 }
+
+// A long press reaches the game as a right-click, which leaves the PC's mouse pointer resting on
+// what was pressed. Chromium keeps hovering whatever is under a resting pointer, also as the page
+// scrolls under it, so a card that shows its details on hover would pass that look on to each card
+// scrolled into its place. Moving the pointer off the page afterwards (and when a phone connects,
+// in case it was left there before) stops that; touches don't count as a resting pointer.
+const PARK_MOUSE = { type: 'mouseMoved', x: -1, y: -1, button: 'none', buttons: 0 };
+const parkMouse = cdp => cdp.send('Input.dispatchMouseEvent', PARK_MOUSE).catch(() => {});
 
 function sendPointer(cdp, method, params, settles = false) {
   pointerBusy++;
@@ -1109,7 +1120,8 @@ function handleInput(v, m) {
       // hold and the bridge sends what a phone's long-press produces: a contextmenu event.
       const x = clamp(m.x, 0, w - 1), y = clamp(m.y, 0, h - 1);
       sendPointer(cdp, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 });
-      sendPointer(cdp, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1 }, true);
+      sendPointer(cdp, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1 });
+      sendPointer(cdp, 'Input.dispatchMouseEvent', PARK_MOUSE, true);   // see parkMouse
       break;
     }
     case 'wheel':
@@ -1244,6 +1256,7 @@ async function nativeInput(v, m) {
         { x: clamp(m.anchor?.x, 0, w - 1), y: clamp(m.anchor?.y, 0, h - 1) };
       await cdp.send('Input.dispatchMouseEvent', unzoom({ type: 'mousePressed', x: p.x, y: p.y, button: 'right', buttons: 2, clickCount: 1 }));
       await cdp.send('Input.dispatchMouseEvent', unzoom({ type: 'mouseReleased', x: p.x, y: p.y, button: 'right', buttons: 0, clickCount: 1 }));
+      await parkMouse(cdp);
       break;
     }
     case 'mscroll':

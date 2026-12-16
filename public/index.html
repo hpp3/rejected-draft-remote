@@ -153,13 +153,15 @@ let userClosed = false;
 let reconnectTimer = 0, lastHeard = 0, openedAt = 0;
 
 function connect() {
-  if (userClosed) return;                      // a reconnect that was already scheduled
   clearTimeout(reconnectTimer);
   reconnectTimer = 0;
+  if (userClosed) return;                      // a reconnect that was already scheduled
+  if (ws && ws.readyState <= 1) return;        // already connecting or connected
   const sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   openedAt = performance.now();
   sock.binaryType = 'arraybuffer';
   sock.onopen = () => {
+    if (ws !== sock) { sock.close(); return; } // given up on (see dropConnection) before it opened
     if (userClosed) { sock.close(); return; }  // opened just as Disconnect was pressed
     backoff = 500;
     lastHeard = performance.now();
@@ -167,6 +169,7 @@ function connect() {
     send({ t: 'hello', ...viewportInfo(), prefs: serverPrefs(), paused: document.hidden, ver: PAGE_VERSION });
   };
   sock.onmessage = e => {
+    if (ws !== sock) return;                   // a replaced connection still delivering
     lastHeard = performance.now();
     if (typeof e.data !== 'string') onFrame(e.data);
     else if (e.data.startsWith('{"t":"rr"')) {
@@ -179,11 +182,15 @@ function connect() {
     if (ws !== sock) return;                   // replaced already (see checkConnection)
     ws = null;
     if (userClosed) { showDisconnected(); return; }   // Disconnect in the menu: stay off until asked
+    // (Not for long: on a network that is coming back, this can hang instead of failing.)
     let authed = true;
-    try { authed = (await fetch('api/auth', { cache: 'no-store' })).status !== 401; } catch { /* offline */ }
+    try {
+      authed = (await fetch('api/auth', { cache: 'no-store', signal: AbortSignal.timeout(3000) })).status !== 401;
+    } catch { /* offline, or no answer yet */ }
     if (ws || userClosed) return;              // reconnected meanwhile (the page came back)
     if (authed) showOverlay('Reconnecting…', "Can't reach the bridge on the PC.");
     else showOverlay('Not authorized', 'Open the link with ?t=… from the bridge once on this device.');
+    clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(connect, document.hidden ? backoff : Math.min(backoff, 2000));
     backoff = Math.min(backoff * 2, 8000);
   };
@@ -191,13 +198,15 @@ function connect() {
 
 // Coming back to the page (or the network coming back) shouldn't wait out a reconnect delay that
 // grew while the phone was asleep, nor sit on a connection that died meanwhile but still looks open
-// (the phone doesn't notice a dropped connection until it sends something and times out).
-function checkConnection() {
+// (the phone doesn't notice a dropped connection until it sends something and times out). Every
+// 3 s while the page is in front it also catches an attempt stuck connecting (a network that went
+// away mid-handshake can leave one waiting for a long time) or no attempt at all.
+function checkConnection(probe = true) {
   if (userClosed || document.hidden) return;
   const now = performance.now();
-  if (!ws) { backoff = 500; connect(); return; }
-  if (ws.readyState === 0 && now - openedAt > 4000) { dropConnection(); return; }   // stuck connecting
-  if (ws.readyState === 1) {
+  if (!ws) { if (probe || !reconnectTimer) { backoff = 500; connect(); } return; }
+  if (ws.readyState === 0 && now - openedAt > 6000) { dropConnection(); return; }   // stuck connecting
+  if (ws.readyState === 1 && probe) {
     send({ t: 'ping', ts: now });
     const asked = now;
     setTimeout(() => { if (ws && ws.readyState === 1 && !document.hidden && lastHeard < asked) dropConnection(); }, 8000);
@@ -237,11 +246,14 @@ function onMessage(m) {
 
 // The ping also says what size this screen is and what size the view of the game page is drawn
 // at, so the bridge can put right a size change it missed.
-setInterval(() => send({
-  t: 'ping', ts: performance.now(), vp: viewportInfo(),
-  mirror: prefs.mode === 'native' && mirrorSize ? [mirrorSize.width, mirrorSize.height] : undefined,
-  h: takeHealth(),
-}), 3000);
+setInterval(() => {
+  send({
+    t: 'ping', ts: performance.now(), vp: viewportInfo(),
+    mirror: prefs.mode === 'native' && mirrorSize ? [mirrorSize.width, mirrorSize.height] : undefined,
+    h: takeHealth(),
+  });
+  checkConnection(false);
+}, 3000);
 
 // How hard this page is working, sent with each ping; the bridge logs a summary once a minute, so
 // a page that has become slow shows in its log along with what was done just before: time spent

@@ -152,10 +152,12 @@ full-screen app, but the Fullscreen button still works.
 - If a screen draws on a canvas, native mode shows the canvas as a picture refreshed twice a
   second. (No screen seen so far uses one.)
 - When the page is in the background, the PC stops sending, so it uses no data. Coming back to it
-  reconnects at once (it doesn't wait out a retry delay that grew while the phone was away), and
-  a connection that died meanwhile but still looks open is replaced within 8 seconds.
-- Scrolling is the phone's own: the PC follows where you scroll, and doesn't send those scrolls
-  back, so a busy phone can't be pulled back to where the list was a moment ago.
+  reconnects at once (it doesn't wait out a retry delay that grew while the phone was away). A
+  connection that died meanwhile but still looks open is replaced within 8 seconds, and an attempt
+  that hangs (no answer, no error) is given up after 6 and tried again.
+- Scrolling is the phone's own: the PC follows where you scroll and doesn't send those positions
+  back (a slow phone could apply one late and jump back), and the phone doesn't take a scroll the
+  game made for one of yours.
 - Once a minute the bridge logs how hard each phone's page is working: the share of its time
   spent applying the game's changes, long tasks, slow frames, memory and the number of elements
   in its view. If the phone gets sluggish, that line shows when it started.

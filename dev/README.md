@@ -40,6 +40,20 @@ setting (`__sbZoom(1.15)`), which changes how touches have to be mapped.
 A fresh save starts at the title screen and has few screens unlocked. That's enough for most
 work. Screens a fresh save doesn't have yet can be stood in for (see below).
 
+To test with your own progress instead, give the sandbox a save folder of its own and put a
+**copy** of one of your slot files in it:
+
+```powershell
+mkdir C:\rd-sandbox\saves\steam
+copy "$env:APPDATA\Rejected Draft\saves\steam\slot-1.json" C:\rd-sandbox\saves\steam\
+C:\rd-sandbox\RDSandbox.exe --remote-debugging-port=39223 --sandbox-userdata=C:\rd-sandbox\save --sandbox-saves=C:\rd-sandbox\saves
+```
+
+With `--sandbox-saves` the game runs as its Steam version (a Steam save won't load in its web
+version) and keeps its slots as files in that folder, laid out like the real saves folder. It
+reads and writes only there, so your real saves are never touched. There's still no Steam:
+leaderboards, achievements and cloud saves don't work in the sandbox.
+
 ## Trying it on a phone without a phone
 
 An Android emulator works well:

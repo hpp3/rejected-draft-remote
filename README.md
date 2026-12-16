@@ -151,7 +151,14 @@ full-screen app, but the Fullscreen button still works.
   a glossary card the bridge makes the page read as narrow while the tap is handled.
 - If a screen draws on a canvas, native mode shows the canvas as a picture refreshed twice a
   second. (No screen seen so far uses one.)
-- When the page is in the background, the PC stops sending, so it uses no data.
+- When the page is in the background, the PC stops sending, so it uses no data. Coming back to it
+  reconnects at once (it doesn't wait out a retry delay that grew while the phone was away), and
+  a connection that died meanwhile but still looks open is replaced within 8 seconds.
+- Scrolling is the phone's own: the PC follows where you scroll, and doesn't send those scrolls
+  back, so a busy phone can't be pulled back to where the list was a moment ago.
+- Once a minute the bridge logs how hard each phone's page is working: the share of its time
+  spent applying the game's changes, long tasks, slow frames, memory and the number of elements
+  in its view. If the phone gets sluggish, that line shows when it started.
 - After the bridge is updated, an open phone page reloads itself when it reconnects. So does an
   old copy the phone brings back from its cache when the app is reopened. The bridge logs "runs an
   old copy of the phone page" when that happens.
@@ -196,6 +203,7 @@ The live rate is shown at the top of the menu, and the bridge logs a per-minute 
 | The PC window is stuck in the phone layout | Close the phone tab, or restart the game. Emulation also ends whenever the bridge stops. |
 | On the PC, the game is drawn in a narrow strip of its window | After picture mode, Chromium can leave the game at the phone's size when the phone layout is undone. The bridge checks for this when it starts and whenever it undoes the phone layout, and puts it right within a second (it logs "restored its full-window layout"). Resizing the window also fixes it. |
 | Native mode looks wrong or out of date | Menu → **Resync**. If a screen still looks wrong, switch **Display** to **Picture**. |
+| The phone gets choppy or very slow, and reconnecting doesn't help | Close the browser tab (or the browser) and open the page again. The bridge's per-minute "phone #…" lines show how hard the page was working before. |
 | Taps land beside their target, further off toward the bottom right | The game's UI zoom: with the phone layout on, Chromium stretches touch positions by it. The bridge measures the zoom when a phone connects and adjusts for it (it logs "the game's UI zoom is 115%"), and re-measures from where touches land if the zoom changes. Turn on **Tap marks** to see where taps go. |
 | The UI is too big or small on the phone | If you set a UI zoom in the game's settings on the PC, it applies here too; adjust **UI size** in the menu. |
 

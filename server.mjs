@@ -518,7 +518,31 @@ setInterval(() => {
       (stats.flowGestures ? `; ${stats.flowGestures} graph pans/zooms done on the phone` : ''));
   }
   Object.keys(stats).forEach(k => { stats[k] = 0; });
+  for (const v of viewers) logHealth(v);
 }, 60000);
+
+// What each phone reports about how hard its page is working (with its pings, every 3 s), summed
+// over the minute. A page that has slowed down shows here, next to what was done before it did.
+function addHealth(v, h) {
+  const num = (x, max) => (Number.isFinite(+x) ? clamp(+x, 0, max) : 0);
+  const s = v.health || (v.health = { pings: 0, a: 0, l: 0, lm: 0, sf: 0 });
+  s.pings++;
+  s.a += num(h.a, 3600000);
+  s.l += num(h.l, 3600000);
+  s.lm = Math.max(s.lm, num(h.lm, 3600000));
+  s.sf += num(h.sf, 1e6);
+  if (h.heap != null) s.heap = num(h.heap, 1e5);
+  if (h.els != null) s.els = num(h.els, 1e7);
+}
+function logHealth(v) {
+  const s = v.health;
+  if (!s || !s.pings) return;
+  const secs = s.pings * 3, pct = s.a / secs / 10;
+  log(`phone #${v.id}, last ${secs} s: applying page updates took ${pct < 10 ? pct.toFixed(1) : Math.round(pct)}% of its time; ` +
+    `long tasks ${Math.round(s.l)} ms in all (longest ${Math.round(s.lm)} ms), ${s.sf} slow frames` +
+    (s.heap != null ? `; JS memory ${s.heap} MB` : '') + (s.els != null ? `; ${s.els} elements in its view` : ''));
+  v.health = null;
+}
 setInterval(pump, 50);
 
 // ---------------------------------------------------------------- game files, for the native view
@@ -669,8 +693,29 @@ function pageAgent(version) {
     if (typeof window.__rdrEmit !== 'function') { window.__rdr?.stop(); return; }
     try { window.__rdrEmit(out); } catch { window.__rdr?.stop(); }
   };
+  // Scroll positions the phone just set here (see __rdr.scroll): rrweb records those scrolls like
+  // any other, but they are the phone's own scroll coming back. Sent anyway, they could arrive
+  // after the phone stopped ignoring its echoes and pull the list back under the user's finger.
+  const phoneScrolls = new Map();   // rrweb id -> [{x, y, t}], the last 2 s
+  const phoneScrolled = (id, x, y) => {
+    const now = Date.now(), l = phoneScrolls.get(id) || [];
+    l.push({ x, y, t: now });
+    while (l.length > 64 || now - l[0].t > 2000) l.shift();
+    phoneScrolls.set(id, l);
+  };
+  const isEcho = e => {
+    if (e.type !== 3 || e.data.source !== 3) return false;
+    const l = phoneScrolls.get(e.data.id);
+    if (!l) return false;
+    const now = Date.now();
+    return l.some(p => now - p.t < 2000 && Math.abs(p.x - e.data.x) <= 1 && Math.abs(p.y - e.data.y) <= 1);
+  };
   // A microtask rather than a timer: timers can be throttled when the PC window is hidden.
-  const emit = e => { buf.push(e); if (!queued) { queued = true; queueMicrotask(flush); } };
+  const emit = e => {
+    if (isEcho(e)) return;
+    buf.push(e);
+    if (!queued) { queued = true; queueMicrotask(flush); }
+  };
   const options = {
     emit,
     inlineStylesheet: false,          // the phone loads the game's CSS files from the bridge instead
@@ -878,6 +923,11 @@ function pageAgent(version) {
       const n = node(id);
       if (n && n.nodeType === 9) window.scrollTo(x, y);
       else if (n && n.nodeType === 1) { n.scrollLeft = x; n.scrollTop = y; }
+      else return;
+      // Where the phone asked for, and where the list ended up (it can stop short at the end).
+      phoneScrolled(id, x, y);
+      if (n.nodeType === 9) phoneScrolled(id, scrollX, scrollY);
+      else phoneScrolled(id, n.scrollLeft, n.scrollTop);
     },
     value(id, v) {
       const el = element(id);
@@ -1344,6 +1394,7 @@ function onMessage(v, m) {
     case 'ping':
       send(v, { t: 'pong', ts: m.ts });
       checkSizes(v, m);
+      if (m.h && typeof m.h === 'object') addHealth(v, m.h);
       break;
     case 'launch':
       launchGame();

@@ -150,32 +150,68 @@ function send(m) {
 // Set by Disconnect in the menu, until Reconnect: the page then doesn't reconnect by itself.
 let userClosed = false;
 
+let reconnectTimer = 0, lastHeard = 0, openedAt = 0;
+
 function connect() {
   if (userClosed) return;                      // a reconnect that was already scheduled
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => {
-    if (userClosed) { ws.close(); return; }    // opened just as Disconnect was pressed
+  clearTimeout(reconnectTimer);
+  reconnectTimer = 0;
+  const sock = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  openedAt = performance.now();
+  sock.binaryType = 'arraybuffer';
+  sock.onopen = () => {
+    if (userClosed) { sock.close(); return; }  // opened just as Disconnect was pressed
     backoff = 500;
+    lastHeard = performance.now();
     waitingForSnapshot = true;
     send({ t: 'hello', ...viewportInfo(), prefs: serverPrefs(), paused: document.hidden, ver: PAGE_VERSION });
   };
-  ws.onmessage = e => {
+  sock.onmessage = e => {
+    lastHeard = performance.now();
     if (typeof e.data !== 'string') onFrame(e.data);
-    else if (e.data.startsWith('{"t":"rr"')) onPageUpdate(e.data);
-    else onMessage(JSON.parse(e.data));
+    else if (e.data.startsWith('{"t":"rr"')) {
+      const t0 = performance.now();
+      onPageUpdate(e.data);
+      health.applyMs += performance.now() - t0;
+    } else onMessage(JSON.parse(e.data));
   };
-  ws.onclose = async () => {
+  sock.onclose = async () => {
+    if (ws !== sock) return;                   // replaced already (see checkConnection)
     ws = null;
     if (userClosed) { showDisconnected(); return; }   // Disconnect in the menu: stay off until asked
     let authed = true;
     try { authed = (await fetch('api/auth', { cache: 'no-store' })).status !== 401; } catch { /* offline */ }
+    if (ws || userClosed) return;              // reconnected meanwhile (the page came back)
     if (authed) showOverlay('Reconnecting…', "Can't reach the bridge on the PC.");
     else showOverlay('Not authorized', 'Open the link with ?t=… from the bridge once on this device.');
-    setTimeout(connect, backoff);
+    reconnectTimer = setTimeout(connect, document.hidden ? backoff : Math.min(backoff, 2000));
     backoff = Math.min(backoff * 2, 8000);
   };
 }
+
+// Coming back to the page (or the network coming back) shouldn't wait out a reconnect delay that
+// grew while the phone was asleep, nor sit on a connection that died meanwhile but still looks open
+// (the phone doesn't notice a dropped connection until it sends something and times out).
+function checkConnection() {
+  if (userClosed || document.hidden) return;
+  const now = performance.now();
+  if (!ws) { backoff = 500; connect(); return; }
+  if (ws.readyState === 0 && now - openedAt > 4000) { dropConnection(); return; }   // stuck connecting
+  if (ws.readyState === 1) {
+    send({ t: 'ping', ts: now });
+    const asked = now;
+    setTimeout(() => { if (ws && ws.readyState === 1 && !document.hidden && lastHeard < asked) dropConnection(); }, 8000);
+  }
+}
+function dropConnection() {
+  const old = ws;
+  ws = null;
+  try { old.close(); } catch { /* already closing */ }
+  backoff = 500;
+  connect();
+}
+addEventListener('online', checkConnection);
+addEventListener('pageshow', checkConnection);
 
 // This page's version, written in by the bridge as it sends the page.
 const PAGE_VERSION = '__RDR_PAGE_VERSION__';
@@ -204,7 +240,31 @@ function onMessage(m) {
 setInterval(() => send({
   t: 'ping', ts: performance.now(), vp: viewportInfo(),
   mirror: prefs.mode === 'native' && mirrorSize ? [mirrorSize.width, mirrorSize.height] : undefined,
+  h: takeHealth(),
 }), 3000);
+
+// How hard this page is working, sent with each ping; the bridge logs a summary once a minute, so
+// a page that has become slow shows in its log along with what was done just before: time spent
+// applying the game's changes, long tasks and slow frames, JS memory, and how big the view is.
+const health = { applyMs: 0, longMs: 0, longMax: 0, slowFrames: 0 };
+try {
+  new PerformanceObserver(l => {
+    for (const e of l.getEntries()) { health.longMs += e.duration; health.longMax = Math.max(health.longMax, e.duration); }
+  }).observe({ type: 'longtask' });
+} catch { /* not supported */ }
+try {
+  new PerformanceObserver(l => { health.slowFrames += l.getEntries().length; }).observe({ type: 'long-animation-frame' });
+} catch { /* not supported */ }
+function takeHealth() {
+  let els;
+  try { els = replayer?.iframe.contentDocument?.getElementsByTagName('*').length; } catch { /* no view */ }
+  const h = {
+    a: Math.round(health.applyMs), l: Math.round(health.longMs), lm: Math.round(health.longMax), sf: health.slowFrames,
+    heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : undefined, els,
+  };
+  Object.assign(health, { applyMs: 0, longMs: 0, longMax: 0, slowFrames: 0 });
+  return h;
+}
 
 // ------------------------------------------------------------ native view
 // The bridge streams the game page's HTML and its changes (rrweb events); rrweb's player rebuilds
@@ -235,6 +295,7 @@ let replayer = null, mirrorSize = null, haveSnapshot = false, waitingForSnapshot
 let focusedId = -1, touchesActive = 0, lastTouchEnd = 0, lastWheel = 0;
 const localScroll = new Map();          // rrweb node id -> when the phone last scrolled it
 const localValue = new Map();           // rrweb node id -> when the phone last moved that slider
+const replayedScroll = new Map();       // rrweb node id -> the game's last scroll of it, as applied here
 
 function ensureReplayer() {
   if (replayer) return replayer;
@@ -319,12 +380,14 @@ function onPageUpdate(text) {
     if (ev.type === 2) {                                 // full snapshot: a fresh base
       waitingForSnapshot = false;
       localScroll.clear();
+      replayedScroll.clear();
       localValue.clear();
       flowG = flowHold = null;
       flowLimits.clear();
     } else if (waitingForSnapshot && ev.type !== 4) continue;
     if (ev.type === 5 && ev.data?.tag === 'rdr-canvas') { drawCanvas(ev.data.payload); continue; }
     if (!keepEvent(ev)) continue;
+    if (ev.type === 3 && ev.data.source === 3) replayedScroll.set(ev.data.id, { x: ev.data.x, y: ev.data.y, t: performance.now() });
     if (flowHold && ev.type === 3 && ev.data.source === 0 && ev.data.attributes?.some(a => a.id === flowHold.id)) flowTouched = true;
     try { r.getCastFn(ev, true)(); } catch (err) { console.warn('rrweb', err); }
   }
@@ -658,6 +721,9 @@ const mirrorHandlers = {
     const isDoc = t === doc || t === doc.documentElement || t === doc.scrollingElement;
     const id = mirrorNodeId(isDoc ? doc : t);
     if (id < 0) return;
+    // A scroll the game made (applied just now from its updates) isn't the user's, even mid-gesture.
+    const r = replayedScroll.get(id), x = isDoc ? doc.defaultView.scrollX : t.scrollLeft, y = isDoc ? doc.defaultView.scrollY : t.scrollTop;
+    if (r && now - r.t < 500 && Math.abs(r.x - x) <= 1 && Math.abs(r.y - y) <= 1) return;
     const coasting = now - (localScroll.get(id) ?? -1e9) < 250;
     if (!(touchesActive > 0 || now - lastTouchEnd < 2000 || now - lastWheel < 800 || coasting)) return;
     localScroll.set(id, now);
@@ -890,6 +956,7 @@ document.addEventListener('visibilitychange', () => {
     waitingForSnapshot = true;     // updates stopped while hidden; the bridge sends a fresh snapshot
     send({ t: 'resize', ...viewportInfo() });
     send({ t: 'resume' });
+    checkConnection();
   }
 });
 

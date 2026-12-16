@@ -733,6 +733,28 @@ function pageAgent(version) {
   };
   const setters = [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement]
     .map(C => [C, Object.getOwnPropertyDescriptor(C.prototype, 'value').set]);
+  // Glossary cards flip on a tap only in the game's narrow layout: their click handler checks
+  // innerWidth < 768. Wider (a phone held sideways) they show their details on mouse hover, which
+  // a finger can't do, so a tap showed them only until the next tap. For a click made by a touch
+  // on one, the page reads as narrow while that click is handled, so it flips and stays flipped
+  // as on a phone. Mouse clicks on the PC are left alone.
+  const ownWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  let narrowed = false;
+  const unnarrow = () => {
+    if (!narrowed) return;
+    narrowed = false;
+    if (ownWidth) Object.defineProperty(window, 'innerWidth', ownWidth);
+    else delete window.innerWidth;
+  };
+  addEventListener('click', e => {
+    if (narrowed || e.pointerType !== 'touch' || innerWidth < 768) return;
+    const card = e.target instanceof Element && e.target.closest('.perspective-1000');
+    if (!card || !card.querySelector(':scope > * > .glossary-card-front')) return;
+    narrowed = true;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, enumerable: true, get: () => 767 });
+    addEventListener('click', unnarrow, { once: true });   // after the game's own handlers
+    setTimeout(unnarrow, 0);
+  }, true);
   // rrweb only replays canvas drawing with its sandbox off, so canvases are sent as small images
   // instead: twice a second, and only when one changed. The game rarely shows any.
   let canvasTimer = 0, canvasSent = new WeakMap();

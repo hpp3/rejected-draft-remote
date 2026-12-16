@@ -146,6 +146,9 @@ full-screen app, but the Fullscreen button still works.
   builds the nodes on its own screen, so nodes you pan into view appear a moment later. The search
   box, buttons and zoom controls over the tree work as usual. (This works for any screen built on
   the same graph component, React Flow.)
+- **Glossary cards** flip with a tap and stay flipped, also in landscape. The game itself only
+  does that in its narrow layout and shows a card's back on mouse hover when wider; for a touch on
+  a glossary card the bridge makes the page read as narrow while the tap is handled.
 - If a screen draws on a canvas, native mode shows the canvas as a picture refreshed twice a
   second. (No screen seen so far uses one.)
 - When the page is in the background, the PC stops sending, so it uses no data.

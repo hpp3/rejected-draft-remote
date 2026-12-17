@@ -439,8 +439,10 @@ function unzoom(params) {
 // A long press reaches the game as a right-click, which leaves the PC's mouse pointer resting on
 // what was pressed. Chromium keeps hovering whatever is under a resting pointer, also as the page
 // scrolls under it, so a card that shows its details on hover would pass that look on to each card
-// scrolled into its place. Moving the pointer off the page afterwards (and when a phone connects,
-// in case it was left there before) stops that; touches don't count as a resting pointer.
+// scrolled into its place. Moving the pointer off the page once the finger lifts (and when a phone
+// connects, in case it was left there before) stops that; touches don't count as a resting pointer.
+// Not at once: the game's tooltips show while a finger or pointer is on their item and close when
+// one leaves it, so a tooltip held open would close at the long press.
 const PARK_MOUSE = { type: 'mouseMoved', x: -1, y: -1, button: 'none', buttons: 0 };
 const parkMouse = cdp => cdp.send('Input.dispatchMouseEvent', PARK_MOUSE).catch(() => {});
 
@@ -1112,7 +1114,16 @@ function handleInput(v, m) {
           radiusX: 8, radiusY: 8, force: 1,
         }));
       if ((type === 'touchStart' || type === 'touchMove') && !touchPoints.length) return;
-      sendPointer(cdp, 'Input.dispatchTouchEvent', { type, touchPoints }, type === 'touchEnd' || type === 'touchCancel');
+      const ends = type === 'touchEnd' || type === 'touchCancel';
+      if (v.parkMouse && type === 'touchStart') {           // the lift after a long press never came
+        v.parkMouse = false;
+        sendPointer(cdp, 'Input.dispatchMouseEvent', PARK_MOUSE);
+      }
+      sendPointer(cdp, 'Input.dispatchTouchEvent', { type, touchPoints }, ends);
+      if (v.parkMouse && ends) {                            // the lift after a long press
+        v.parkMouse = false;
+        sendPointer(cdp, 'Input.dispatchMouseEvent', PARK_MOUSE, true);
+      }
       break;
     }
     case 'longpress': {
@@ -1120,8 +1131,8 @@ function handleInput(v, m) {
       // hold and the bridge sends what a phone's long-press produces: a contextmenu event.
       const x = clamp(m.x, 0, w - 1), y = clamp(m.y, 0, h - 1);
       sendPointer(cdp, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 });
-      sendPointer(cdp, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1 });
-      sendPointer(cdp, 'Input.dispatchMouseEvent', PARK_MOUSE, true);   // see parkMouse
+      sendPointer(cdp, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1 }, true);
+      v.parkMouse = true;                                   // when the finger lifts (see parkMouse)
       break;
     }
     case 'wheel':
@@ -1244,10 +1255,19 @@ async function nativeInput(v, m) {
         }));
       if ((type === 'touchStart' || type === 'touchMove') && !touchPoints.length) return;
       const ends = type === 'touchEnd' || type === 'touchCancel';
-      if (!v.touching && type !== 'touchStart') return;    // nothing held down on the PC
-      await cdp.send('Input.dispatchTouchEvent', unzoom({ type, touchPoints }));
-      v.touching = !ends;
-      if (ends) v.offset = null;
+      if (v.parkMouse && type === 'touchStart') {           // the lift after a long press never came
+        v.parkMouse = false;
+        await parkMouse(cdp);
+      }
+      if (v.touching || type === 'touchStart') {            // else nothing is held down on the PC
+        await cdp.send('Input.dispatchTouchEvent', unzoom({ type, touchPoints }));
+        v.touching = !ends;
+        if (ends) v.offset = null;
+      }
+      if (v.parkMouse && ends) {                            // the lift after a long press
+        v.parkMouse = false;
+        await parkMouse(cdp);
+      }
       if (m.anchor && type === 'touchStart') await checkZoom(cdp, touchPoints[0]);
       break;
     }
@@ -1256,7 +1276,7 @@ async function nativeInput(v, m) {
         { x: clamp(m.anchor?.x, 0, w - 1), y: clamp(m.anchor?.y, 0, h - 1) };
       await cdp.send('Input.dispatchMouseEvent', unzoom({ type: 'mousePressed', x: p.x, y: p.y, button: 'right', buttons: 2, clickCount: 1 }));
       await cdp.send('Input.dispatchMouseEvent', unzoom({ type: 'mouseReleased', x: p.x, y: p.y, button: 'right', buttons: 0, clickCount: 1 }));
-      await parkMouse(cdp);
+      v.parkMouse = true;                                   // when the finger lifts (see parkMouse)
       break;
     }
     case 'mscroll':
@@ -1546,6 +1566,7 @@ function onViewer(ws, req) {
     viewers.delete(v);
     if (controller === v) controller = null;
     log(`phone #${v.id} disconnected (${viewers.size} left)`);
+    if (v.parkMouse && game.cdp) parkMouse(game.cdp);    // gone mid long press (see parkMouse)
     refresh();
   });
   ws.on('error', () => {});

@@ -142,6 +142,10 @@ full-screen app, but the Fullscreen button still works.
   - Swiping doesn't count as a tap.
 - **Landscape** works: turn the phone and the game switches to its wide desktop layout. In a
   Chrome tab the address bar takes much of the height, so use the installed app or Fullscreen.
+  - The Protocols sidebar is kept locked open in landscape (native mode). Unlocked, the game
+    shrinks it to a rail that opens on mouse hover, which a finger can't do. Its lock button still
+    closes it, until you turn the phone or reconnect.
+  - A tap on a closed sidebar's rail locks it open again.
 - **The Masterpiece Archive's skill tree** pans and pinch-zooms on the phone itself, so it
   follows your fingers at once, and the game is told where you've moved it as you go. A touch on
   the tree that doesn't move is a tap, sent to the game when your finger lifts. The game only

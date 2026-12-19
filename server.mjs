@@ -813,9 +813,35 @@ function pageAgent(version) {
     addEventListener('click', unnarrow, { once: true });   // after the game's own handlers
     setTimeout(unnarrow, 0);
   }, true);
+  // In its wide layout the game shrinks a sidebar that isn't locked open to a thin rail, which opens
+  // while the mouse is over it. A finger can't do that: a tap opens it, but Chromium then checks
+  // what the PC's own mouse is over, finds it isn't the sidebar, and it closes again, with the lock
+  // button inside. So a tap on a closed rail locks that sidebar open, and the Protocols sidebar is
+  // kept locked open while a phone shows the wide layout. Unlocking it with its button still works,
+  // until the phone is turned or connects again.
+  let protocolsUnlocked = false;
+  const lockButton = bar => bar.querySelector('.sidebar-lock-toggle');
+  const isRail = bar => !bar.classList.contains('app-sidebar-drawer') && bar.dataset.pinned === 'false';
+  const keepProtocolsLocked = () => {
+    const bar = document.getElementById('protocol-sidebar-panel');
+    if (!bar) return;
+    if (bar.classList.contains('app-sidebar-drawer')) protocolsUnlocked = false;   // held upright
+    else if (!protocolsUnlocked && isRail(bar)) lockButton(bar)?.click();
+  };
+  addEventListener('click', e => {
+    if (!stop || !e.isTrusted || !(e.target instanceof Element)) return;
+    const bar = e.target.closest('.app-sidebar');
+    if (!bar) return;
+    if (e.target.closest('.sidebar-lock-toggle')) {
+      if (bar.id === 'protocol-sidebar-panel') protocolsUnlocked = bar.dataset.pinned === 'true';
+    } else if (e.pointerType === 'touch' && isRail(bar) && !e.target.closest('.app-sidebar-content')) {
+      lockButton(bar)?.click();
+      if (bar.id === 'protocol-sidebar-panel') protocolsUnlocked = false;
+    }
+  }, true);
   // rrweb only replays canvas drawing with its sandbox off, so canvases are sent as small images
   // instead: twice a second, and only when one changed. The game rarely shows any.
-  let canvasTimer = 0, canvasSent = new WeakMap();
+  let canvasTimer = 0, sidebarTimer = 0, canvasSent = new WeakMap();
   const pollCanvases = () => {
     for (const c of document.querySelectorAll('canvas')) {
       const id = R.record.mirror.getId(c);
@@ -835,6 +861,9 @@ function pageAgent(version) {
       stop = R.record(options) || null;
       clearInterval(canvasTimer);
       canvasTimer = setInterval(pollCanvases, 500);
+      protocolsUnlocked = false;
+      clearInterval(sidebarTimer);
+      sidebarTimer = setInterval(keepProtocolsLocked, 300);
       return 'started';
     },
     stop() {
@@ -842,6 +871,7 @@ function pageAgent(version) {
       stop = null;
       buf = [];
       clearInterval(canvasTimer);
+      clearInterval(sidebarTimer);
       marksOn = false;
       return 'stopped';
     },

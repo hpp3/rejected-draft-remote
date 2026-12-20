@@ -36,6 +36,14 @@
   }
   #fab.warn { background: rgba(170, 60, 40, .85); }
 
+  /* Touches go through it to the game. */
+  #link {
+    position: fixed; right: calc(4px + env(safe-area-inset-right)); top: calc(4px + env(safe-area-inset-top)); z-index: 4;
+    padding: 1px 7px; border-radius: 9px; background: rgba(0, 0, 0, .78); color: #ffc24d; pointer-events: none;
+    font-size: 12px; font-weight: 600; line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  #link.awful { color: #ff7a66; }
+
   #sheet {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-height: 85vh; overflow-y: auto;
     background: rgba(18, 18, 18, .97); border-top: 1px solid #333; border-radius: 14px 14px 0 0;
@@ -82,6 +90,7 @@
   <button id="ovReconnect" hidden>Reconnect</button>
 </div></div>
 
+<div id="link" hidden></div>
 <div id="fab" aria-label="Menu">⋯</div>
 
 <div id="sheet">
@@ -135,7 +144,7 @@ const serverPrefs = () => ({ mode: prefs.mode, scale: prefs.scale, fps: prefs.fp
 
 let ws = null, backoff = 500, gameState = 'starting', gameMsg = '';
 let bitmap = null, frameVp = null, drawRect = null;
-const stats = { bytes: 0, frames: 0, updates: 0, rtt: null };
+const stats = { bytes: 0, frames: 0, updates: 0 };
 
 // ------------------------------------------------------------ connection
 
@@ -165,6 +174,7 @@ function connect() {
     if (userClosed) { sock.close(); return; }  // opened just as Disconnect was pressed
     backoff = 500;
     lastHeard = performance.now();
+    resetLink();
     waitingForSnapshot = true;
     send({ t: 'hello', ...viewportInfo(), prefs: serverPrefs(), paused: document.hidden, ver: PAGE_VERSION });
   };
@@ -244,22 +254,74 @@ function onMessage(m) {
     gameMsg = m.msg;
     updateStatus();
   } else if (m.t === 'pong') {
-    stats.rtt = Math.round(performance.now() - m.ts);
+    onPong(m);
   } else if (m.t === 'flowinfo') {
     if (m.min > 0 && m.max >= m.min) flowLimits.set(m.node, { min: m.min, max: m.max });
   }
 }
 
-// The ping also says what size this screen is and what size the view of the game page is drawn
-// at, so the bridge can put right a size change it missed.
+// A ping a second times the connection (see below). Every third also says what size this screen is
+// and what size the view of the game page is drawn at, so the bridge can put right a size change it
+// missed, and how hard this page is working.
+let pings = 0, lastPing = 0;
 setInterval(() => {
-  send({
-    t: 'ping', ts: performance.now(), vp: viewportInfo(),
-    mirror: prefs.mode === 'native' && mirrorSize ? [mirrorSize.width, mirrorSize.height] : undefined,
-    h: takeHealth(),
-  });
-  checkConnection(false);
-}, 3000);
+  const now = performance.now(), full = ++pings % 3 === 0;
+  if (now - lastPing > 3000) resetLink();      // this page was frozen: what it was timing is off
+  link.busy = now - lastPing > 1300;           // it was held up: answers may be here, not yet read
+  lastPing = now;
+  if (full || !document.hidden) {
+    if (ws && ws.readyState === 1 && !document.hidden) link.waiting.push(now);
+    send(full ? {
+      t: 'ping', ts: now, vp: viewportInfo(),
+      mirror: prefs.mode === 'native' && mirrorSize ? [mirrorSize.width, mirrorSize.height] : undefined,
+      h: takeHealth(),
+    } : { t: 'ping', ts: now });
+  }
+  if (full) checkConnection(false);
+  showLink();
+}, 1000);
+
+// The connection's latency and packet loss, shown in the top right corner, each only while it's
+// bad. Latency is what a tap feels: the time until the bridge's answer to a ping, the middle one of
+// the last 10, or how long an answer is overdue when nothing gets through. Lost packets only show
+// up as such delays here, so the bridge counts them and sends the count along (see watchLoss there).
+const BAD_LATENCY = 300, AWFUL_LATENCY = 700, STALL = 1500;   // ms
+const BAD_LOSS = 5, AWFUL_LOSS = 15;                          // percent, and at least 2 packets
+const link = { waiting: [], rtts: [], unreported: [], loss: null, stall: 0, stallAt: -1e9, since: 0, slow: false, busy: false };
+function resetLink() {
+  Object.assign(link, { waiting: [], rtts: [], loss: null, stall: 0, stallAt: -1e9, since: performance.now(), slow: false });
+}
+function onPong(m) {
+  link.loss = Array.isArray(m.loss) && m.loss[1] > 0 ? { lost: m.loss[0], pct: Math.round(m.loss[0] / m.loss[1] * 100) } : null;
+  const i = link.waiting.indexOf(m.ts);
+  if (i < 0) return;
+  link.waiting.splice(0, i + 1);
+  const rtt = performance.now() - m.ts;
+  link.rtts.push(rtt);
+  if (link.rtts.length > 10) link.rtts.shift();
+  link.unreported.push(Math.round(rtt));
+  showLink();
+}
+function latency() {
+  const now = performance.now();
+  const typical = link.rtts.length >= 4 ? [...link.rtts].sort((a, b) => a - b)[link.rtts.length >> 1] : null;
+  // (Just after connecting or coming back, the whole page is on its way and holds up the answers.)
+  const overdue = link.waiting.length && !link.busy && now - link.since > 5000 ? now - link.waiting[0] : 0;
+  const shown = now - link.stallAt < 3000;     // a stall stays up long enough to read
+  if (overdue > Math.max(STALL, 2 * (typical || 0), shown ? link.stall : 0)) { link.stall = overdue; link.stallAt = now; }
+  return now - link.stallAt < 3000 ? Math.max(link.stall, typical || 0) : typical;
+}
+const msText = ms => (ms < 1000 ? `${Math.round(ms / 10) * 10} ms` : `${(ms / 1000).toFixed(1)} s`);
+function showLink() {
+  const ms = latency(), loss = link.loss;
+  link.slow = ms != null && ms >= (link.slow ? BAD_LATENCY - 50 : BAD_LATENCY);   // no flicker at the limit
+  const lossy = !!loss && loss.lost >= 2 && loss.pct >= BAD_LOSS;
+  const text = [link.slow ? msText(ms) : '', lossy ? `${loss.pct}% loss` : ''].filter(Boolean).join(' · ');
+  const el = $('#link');
+  el.textContent = text;
+  el.classList.toggle('awful', (link.slow && ms >= AWFUL_LATENCY) || (lossy && loss.pct >= AWFUL_LOSS));
+  el.hidden = !text || !ws || ws.readyState !== 1 || !$('#overlay').hidden;
+}
 
 // How hard this page is working, sent with each ping; the bridge logs a summary once a minute, so
 // a page that has become slow shows in its log along with what was done just before: time spent
@@ -279,6 +341,7 @@ function takeHealth() {
   const h = {
     a: Math.round(health.applyMs), l: Math.round(health.longMs), lm: Math.round(health.longMax), sf: health.slowFrames,
     heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : undefined, els,
+    r: link.unreported.splice(0),
   };
   Object.assign(health, { applyMs: 0, longMs: 0, longMax: 0, slowFrames: 0 });
   return h;
@@ -973,6 +1036,7 @@ addEventListener('resize', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) send({ t: 'pause' });
   else {
+    resetLink();
     waitingForSnapshot = true;     // updates stopped while hidden; the bridge sends a fresh snapshot
     send({ t: 'resize', ...viewportInfo() });
     send({ t: 'resume' });
@@ -1041,7 +1105,8 @@ setInterval(() => {
   const kb = stats.bytes / 1024;
   const rate = prefs.mode === 'native' ? `${stats.updates} upd/s` : `${stats.frames} fps`;
   $('#stNet').textContent = `${rate} · ${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB/s` +
-    (stats.rtt != null ? ` · ${stats.rtt} ms` : '');
+    (link.rtts.length ? ` · ${Math.round(latency() ?? link.rtts.at(-1))} ms` : '') +
+    (link.loss ? ` · ${link.loss.pct}% loss` : '');
   stats.bytes = 0;
   stats.frames = 0;
   stats.updates = 0;

@@ -16,6 +16,8 @@
 // deliberately not Chrome's usual 9222, which adb forwarding and other browsers tend to claim.
 
 import http from 'node:http';
+import net from 'node:net';
+import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -536,10 +538,12 @@ setInterval(() => {
 
 // What each phone reports about how hard its page is working (with its pings, every 3 s), summed
 // over the minute. A page that has slowed down shows here, next to what was done before it did.
+const healthOf = v => v.health || (v.health = { pings: 0, a: 0, l: 0, lm: 0, sf: 0, rtts: [], packets: 0, lost: 0 });
 function addHealth(v, h) {
   const num = (x, max) => (Number.isFinite(+x) ? clamp(+x, 0, max) : 0);
-  const s = v.health || (v.health = { pings: 0, a: 0, l: 0, lm: 0, sf: 0 });
+  const s = healthOf(v);
   s.pings++;
+  if (Array.isArray(h.r)) s.rtts.push(...h.r.slice(0, 20).map(x => num(x, 600000)));
   s.a += num(h.a, 3600000);
   s.l += num(h.l, 3600000);
   s.lm = Math.max(s.lm, num(h.lm, 3600000));
@@ -553,8 +557,61 @@ function logHealth(v) {
   const secs = s.pings * 3, pct = s.a / secs / 10;
   log(`phone #${v.id}, last ${secs} s: applying page updates took ${pct < 10 ? pct.toFixed(1) : Math.round(pct)}% of its time; ` +
     `long tasks ${Math.round(s.l)} ms in all (longest ${Math.round(s.lm)} ms), ${s.sf} slow frames` +
-    (s.heap != null ? `; JS memory ${s.heap} MB` : '') + (s.els != null ? `; ${s.els} elements in its view` : ''));
+    (s.heap != null ? `; JS memory ${s.heap} MB` : '') + (s.els != null ? `; ${s.els} elements in its view` : '') +
+    (s.rtts.length ? `; round trip ${Math.round(median(s.rtts))} ms typical, ${Math.round(Math.max(...s.rtts))} ms worst` : '') +
+    (s.packets ? `; ${s.lost} of ${s.packets} packets lost` : ''));
   v.health = null;
+}
+const median = list => [...list].sort((a, b) => a - b)[list.length >> 1];
+
+// Packet loss between this PC and a phone that's watching. Neither a web page nor this bridge sees
+// it in their own connection: lost packets are sent again, so they only show up as delays. Tailscale
+// can tell: its ping command sends one small packet a second and reports each that isn't answered.
+// It runs in batches, so one left behind by a killed bridge soon ends by itself.
+const TAILSCALE = ['tailscale'];        // on the PATH, or else where its installer puts it
+if (process.platform === 'win32') TAILSCALE.push(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe'));
+if (process.platform === 'darwin') TAILSCALE.push('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
+const LOSS_WINDOW = 30;                 // packets
+// The phone's Tailscale address, if it has one. "tailscale serve" passes connections on from this
+// PC itself and names the phone in a header.
+function tailscaleAddress(req) {
+  let a = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (a === '127.0.0.1' || a === '::1') a = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+  const v4 = /^100\.(\d+)\./.exec(a);
+  return net.isIP(a) && (v4 ? +v4[1] >= 64 && +v4[1] <= 127 : /^fd7a:115c:a1e0:/i.test(a)) ? a : null;
+}
+function watchLoss(v) {
+  if (v.lossProbe || !v.peer || !TAILSCALE.length) return;
+  const exe = TAILSCALE[0];
+  const p = v.lossProbe = spawn(exe, ['ping', '--c=20', '--until-direct=false', '--timeout=2s', v.peer],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let worked = false;
+  const onLine = line => {
+    const lost = /timed out/.test(line);
+    if (v.lossProbe !== p || (!lost && !/^pong /.test(line))) return;
+    worked = true;
+    v.packets.push(lost ? 1 : 0);
+    if (v.packets.length > LOSS_WINDOW) v.packets.shift();
+    const s = healthOf(v);
+    s.packets++;
+    if (lost) s.lost++;
+  };
+  for (const input of [p.stdout, p.stderr]) readline.createInterface({ input }).on('line', onLine);
+  p.on('error', () => {                 // not there: try the next place (with the phone's next ping)
+    if (TAILSCALE[0] === exe) TAILSCALE.shift();
+    if (v.lossProbe === p) v.lossProbe = null;
+  });
+  p.on('close', () => {
+    if (v.lossProbe !== p) return;
+    v.lossProbe = null;
+    if (!worked) v.peer = null;         // it can't ping this phone: don't keep trying
+  });
+}
+function stopWatchingLoss(v) {
+  const p = v.lossProbe;
+  v.lossProbe = null;
+  v.packets = [];
+  if (p) p.kill();
 }
 setInterval(pump, 50);
 
@@ -1415,12 +1472,14 @@ function onMessage(v, m) {
       break;
     case 'pause':
       v.paused = true;
+      stopWatchingLoss(v);
       refresh();
       break;
     case 'release':
       // Disconnect in the phone's menu: put the PC back to normal now, not after the wait for a
       // phone that's only in the background, then close the connection (the page stays off).
       v.paused = true;
+      stopWatchingLoss(v);
       if (controller === v) controller = null;
       log(`phone #${v.id} disconnected from its menu`);
       refresh()
@@ -1455,7 +1514,9 @@ function onMessage(v, m) {
       else handleInput(v, m);
       break;
     case 'ping':
-      send(v, { t: 'pong', ts: m.ts });
+      if (!v.paused) watchLoss(v);
+      send(v, { t: 'pong', ts: m.ts,
+        loss: v.packets.length >= 10 ? [v.packets.reduce((a, b) => a + b, 0), v.packets.length] : undefined });
       checkSizes(v, m);
       if (m.h && typeof m.h === 'object') addHealth(v, m.h);
       break;
@@ -1579,10 +1640,11 @@ function onViewer(ws, req) {
   const v = {
     ws, id: ++viewerSeq, paused: false, vp: null, prefs: sanitizePrefs(), sentSeq: -1, alive: true,
     needSnap: true, queue: [], draining: false, offset: null,
+    peer: tailscaleAddress(req), packets: [], lossProbe: null,
   };
   viewers.add(v);
   const compressed = /permessage-deflate/.test(ws.extensions || '') ? ', compressed' : '';
-  log(`phone #${v.id} connected from ${req.socket.remoteAddress} (${viewers.size} total${compressed})`);
+  log(`phone #${v.id} connected from ${v.peer || req.socket.remoteAddress} (${viewers.size} total${compressed})`);
   send(v, statusMsg());
   if (game.emu) send(v, { t: 'viewport', w: game.emu.w, h: game.emu.h });
   ws.on('pong', () => { v.alive = true; });
@@ -1594,6 +1656,7 @@ function onViewer(ws, req) {
   });
   ws.on('close', () => {
     viewers.delete(v);
+    stopWatchingLoss(v);
     if (controller === v) controller = null;
     log(`phone #${v.id} disconnected (${viewers.size} left)`);
     if (v.parkMouse && game.cdp) parkMouse(game.cdp);    // gone mid long press (see parkMouse)
@@ -1623,6 +1686,7 @@ let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  for (const v of viewers) stopWatchingLoss(v);
   log('shutting down');
   const cdp = game.cdp;
   if (!cdp || (!game.emuKey && !native.recording)) process.exit(0);

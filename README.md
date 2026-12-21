@@ -171,8 +171,9 @@ full-screen app, but the Fullscreen button still works.
   while the page is in front; without Tailscale only the latency is shown.
 - **While the page isn't connected**, the corner says **Disconnected** (if the full-screen
   "Reconnecting…" message isn't up: that appears only once an attempt fails, not while one hangs).
-  A connection that has gone silent, with nothing heard for 8 seconds, counts as lost, so the page
-  starts a new one instead of waiting on it.
+  A connection that has gone silent, with nothing heard for 15 seconds, counts as lost, so the page
+  starts a new one instead of waiting on it (longer while it waits for the whole screen, which can
+  take a while on a slow link, and longer again after each such restart).
 - Once a minute the bridge logs how hard each phone's page is working: the share of its time
   spent applying the game's changes, long tasks, slow frames, memory and the number of elements
   in its view, and the connection's latency and packet loss. If the phone gets sluggish, that line

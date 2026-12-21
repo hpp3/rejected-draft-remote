@@ -269,9 +269,17 @@ setInterval(() => {
   if (now - lastPing > 3000) resetLink();      // this page was frozen: what it was timing is off
   link.busy = now - lastPing > 1300;           // it was held up: answers may be here, not yet read
   // A connection that has gone silent (say the Wi-Fi went away) still looks open, and can stay
-  // like that for minutes: with nothing heard for 8 s and pings unanswered, start a new one.
+  // like that for minutes: with nothing heard for a while and pings unanswered, start a new one.
+  // But on a slow link one big message (above all the whole screen, which a new connection starts
+  // with) can take that long by itself, and starting again would only ask for the whole screen
+  // again: so the whole screen gets twice as long, and each such restart doubles the wait.
+  if (dead > DEAD && now - deadAt > 120000) dead = DEAD;
+  const limit = waitingForSnapshot ? 2 * dead : dead;
   if (ws && ws.readyState === 1 && !document.hidden && !link.busy && link.waiting.length &&
-      now - link.waiting[0] > DEAD && now - lastHeard > DEAD) dropConnection();
+      now - link.waiting[0] > limit && now - lastHeard > limit) {
+    dead = Math.min(2 * dead, 60000); deadAt = now;
+    dropConnection();
+  }
   lastPing = now;
   if (full || !document.hidden) {
     if (ws && ws.readyState === 1 && !document.hidden) link.waiting.push(now);
@@ -291,7 +299,8 @@ setInterval(() => {
 // up as such delays here, so the bridge counts them and sends the count along (see watchLoss there).
 const BAD_LATENCY = 300, AWFUL_LATENCY = 700, STALL = 1500;   // ms
 const BAD_LOSS = 5, AWFUL_LOSS = 15;                          // percent, and at least 2 packets
-const DEAD = 8000;                                            // ms without a word: connection lost
+const DEAD = 15000;     // ms without a word: connection lost (TCP itself rides out shorter gaps)
+let dead = DEAD, deadAt = 0;
 // While the page isn't connected (and isn't covered by the "Reconnecting…" screen, which appears
 // only once an attempt fails, not while one hangs), the corner says so instead.
 let downSince = 0;
@@ -1049,6 +1058,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) send({ t: 'pause' });
   else {
     resetLink();
+    downSince = performance.now() + 2000;   // reconnecting on the way back is normal: 3 s before "Disconnected"
     waitingForSnapshot = true;     // updates stopped while hidden; the bridge sends a fresh snapshot
     send({ t: 'resize', ...viewportInfo() });
     send({ t: 'resume' });

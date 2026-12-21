@@ -176,6 +176,7 @@ function connect() {
     lastHeard = performance.now();
     resetLink();
     waitingForSnapshot = true;
+    if (prefs.mode === 'native') link.fresh = Infinity;   // until the whole page is here (see onPong)
     send({ t: 'hello', ...viewportInfo(), prefs: serverPrefs(), paused: document.hidden, ver: PAGE_VERSION });
   };
   sock.onmessage = e => {
@@ -302,9 +303,12 @@ const BAD_LOSS = 5, AWFUL_LOSS = 15;                          // percent, and at
 const DEAD = 15000;     // ms without a word: connection lost (TCP itself rides out shorter gaps)
 let dead = DEAD, deadAt = 0;
 // While the page isn't connected (and isn't covered by the "Reconnecting…" screen, which appears
-// only once an attempt fails, not while one hangs), the corner says so instead.
-let downSince = 0;
-const link = { waiting: [], rtts: [], unreported: [], loss: null, stall: 0, stallAt: -1e9, since: 0, slow: false, busy: false };
+// only once an attempt fails, not while one hangs), the corner says so instead: "Reconnecting…"
+// at first, "Disconnected" after 5 s. Coming back to the page, it says "Reconnecting…" until the
+// screen is fresh again, over a new connection or the old one catching up.
+let downSince = 0, backSince = 0;
+const DOWN_AFTER = 5000;
+const link = { waiting: [], rtts: [], unreported: [], loss: null, stall: 0, stallAt: -1e9, since: 0, slow: false, busy: false, fresh: 0 };
 function resetLink() {
   Object.assign(link, { waiting: [], rtts: [], loss: null, stall: 0, stallAt: -1e9, since: performance.now(), slow: false });
 }
@@ -313,6 +317,7 @@ function onPong(m) {
   const i = link.waiting.indexOf(m.ts);
   if (i < 0) return;
   link.waiting.splice(0, i + 1);
+  if (prefs.mode === 'native' && m.ts < link.fresh) return;   // sent while the whole page was on its way, which held up the answer
   const rtt = performance.now() - m.ts;
   link.rtts.push(rtt);
   if (link.rtts.length > 10) link.rtts.shift();
@@ -333,11 +338,13 @@ function showLink() {
   const now = performance.now();
   if ((ws && ws.readyState === 1) || document.hidden || userClosed) downSince = 0;
   else if (!downSince) downSince = now;
-  const down = downSince && now - downSince >= 1000;   // not for a quick reconnect
+  if (backSince && (document.hidden || userClosed || now - backSince > 15000)) backSince = 0;
+  const down = downSince && now - downSince >= DOWN_AFTER;
+  const reconnecting = !down && (backSince || (downSince && now - downSince >= 500));   // no flash for a quick one
   const ms = latency(), loss = link.loss;
   link.slow = ms != null && ms >= (link.slow ? BAD_LATENCY - 50 : BAD_LATENCY);   // no flicker at the limit
   const lossy = !!loss && loss.lost >= 2 && loss.pct >= BAD_LOSS;
-  const text = down ? 'Disconnected' : [link.slow ? msText(ms) : '', lossy ? `${loss.pct}% loss` : ''].filter(Boolean).join(' · ');
+  const text = down ? 'Disconnected' : reconnecting ? 'Reconnecting…' : [link.slow ? msText(ms) : '', lossy ? `${loss.pct}% loss` : ''].filter(Boolean).join(' · ');
   const el = $('#link');
   el.textContent = text;
   el.classList.toggle('awful', down || (link.slow && ms >= AWFUL_LATENCY) || (lossy && loss.pct >= AWFUL_LOSS));
@@ -483,6 +490,8 @@ function onPageUpdate(text) {
   for (const ev of m.ev) {
     if (ev.type === 2) {                                 // full snapshot: a fresh base
       waitingForSnapshot = false;
+      link.fresh = performance.now();
+      if (backSince) { backSince = 0; setTimeout(showLink); }   // fresh screen after coming back
       localScroll.clear();
       replayedScroll.clear();
       localValue.clear();
@@ -895,6 +904,7 @@ function onFrame(buf) {
   stats.bytes += buf.byteLength;
   stats.frames++;
   if (prefs.mode !== 'picture') return;
+  if (backSince) { backSince = 0; showLink(); }   // fresh screen after coming back
   if (decoding) { queued = buf; return; }
   decode(buf);
 }
@@ -1058,11 +1068,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) send({ t: 'pause' });
   else {
     resetLink();
-    downSince = performance.now() + 2000;   // reconnecting on the way back is normal: 3 s before "Disconnected"
+    backSince = downSince = performance.now();
     waitingForSnapshot = true;     // updates stopped while hidden; the bridge sends a fresh snapshot
+    if (prefs.mode === 'native') link.fresh = Infinity;
     send({ t: 'resize', ...viewportInfo() });
     send({ t: 'resume' });
     checkConnection();
+    showLink();
   }
 });
 

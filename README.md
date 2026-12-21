@@ -169,8 +169,10 @@ full-screen app, but the Fullscreen button still works.
   packet loss from 5% (of the last 30 packets). They turn red from 700 ms or 15%. The menu always
   shows both. The bridge measures loss with Tailscale's own ping command, one small packet a second
   while the page is in front; without Tailscale only the latency is shown.
-- **While the page isn't connected**, the corner says **Disconnected** (if the full-screen
-  "Reconnecting…" message isn't up: that appears only once an attempt fails, not while one hangs).
+- **While the page isn't connected**, the corner says **Reconnecting…**, and **Disconnected** once
+  that has taken 5 seconds (unless the full-screen "Reconnecting…" message is up: that appears only
+  once an attempt fails, not while one hangs). Coming back to the page it says **Reconnecting…**
+  until the screen is fresh again, whether over a new connection or the old one catching up.
   A connection that has gone silent, with nothing heard for 15 seconds, counts as lost, so the page
   starts a new one instead of waiting on it (longer while it waits for the whole screen, which can
   take a while on a slow link, and longer again after each such restart).

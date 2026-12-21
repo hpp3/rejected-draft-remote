@@ -268,6 +268,10 @@ setInterval(() => {
   const now = performance.now(), full = ++pings % 3 === 0;
   if (now - lastPing > 3000) resetLink();      // this page was frozen: what it was timing is off
   link.busy = now - lastPing > 1300;           // it was held up: answers may be here, not yet read
+  // A connection that has gone silent (say the Wi-Fi went away) still looks open, and can stay
+  // like that for minutes: with nothing heard for 8 s and pings unanswered, start a new one.
+  if (ws && ws.readyState === 1 && !document.hidden && !link.busy && link.waiting.length &&
+      now - link.waiting[0] > DEAD && now - lastHeard > DEAD) dropConnection();
   lastPing = now;
   if (full || !document.hidden) {
     if (ws && ws.readyState === 1 && !document.hidden) link.waiting.push(now);
@@ -287,6 +291,10 @@ setInterval(() => {
 // up as such delays here, so the bridge counts them and sends the count along (see watchLoss there).
 const BAD_LATENCY = 300, AWFUL_LATENCY = 700, STALL = 1500;   // ms
 const BAD_LOSS = 5, AWFUL_LOSS = 15;                          // percent, and at least 2 packets
+const DEAD = 8000;                                            // ms without a word: connection lost
+// While the page isn't connected (and isn't covered by the "Reconnecting…" screen, which appears
+// only once an attempt fails, not while one hangs), the corner says so instead.
+let downSince = 0;
 const link = { waiting: [], rtts: [], unreported: [], loss: null, stall: 0, stallAt: -1e9, since: 0, slow: false, busy: false };
 function resetLink() {
   Object.assign(link, { waiting: [], rtts: [], loss: null, stall: 0, stallAt: -1e9, since: performance.now(), slow: false });
@@ -313,14 +321,18 @@ function latency() {
 }
 const msText = ms => (ms < 1000 ? `${Math.round(ms / 10) * 10} ms` : `${(ms / 1000).toFixed(1)} s`);
 function showLink() {
+  const now = performance.now();
+  if ((ws && ws.readyState === 1) || document.hidden || userClosed) downSince = 0;
+  else if (!downSince) downSince = now;
+  const down = downSince && now - downSince >= 1000;   // not for a quick reconnect
   const ms = latency(), loss = link.loss;
   link.slow = ms != null && ms >= (link.slow ? BAD_LATENCY - 50 : BAD_LATENCY);   // no flicker at the limit
   const lossy = !!loss && loss.lost >= 2 && loss.pct >= BAD_LOSS;
-  const text = [link.slow ? msText(ms) : '', lossy ? `${loss.pct}% loss` : ''].filter(Boolean).join(' · ');
+  const text = down ? 'Disconnected' : [link.slow ? msText(ms) : '', lossy ? `${loss.pct}% loss` : ''].filter(Boolean).join(' · ');
   const el = $('#link');
   el.textContent = text;
-  el.classList.toggle('awful', (link.slow && ms >= AWFUL_LATENCY) || (lossy && loss.pct >= AWFUL_LOSS));
-  el.hidden = !text || !ws || ws.readyState !== 1 || !$('#overlay').hidden;
+  el.classList.toggle('awful', down || (link.slow && ms >= AWFUL_LATENCY) || (lossy && loss.pct >= AWFUL_LOSS));
+  el.hidden = !text || !$('#overlay').hidden;
 }
 
 // How hard this page is working, sent with each ping; the bridge logs a summary once a minute, so

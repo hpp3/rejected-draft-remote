@@ -173,6 +173,9 @@ full-screen app, but the Fullscreen button still works.
   that has taken 5 seconds (unless the full-screen "Reconnecting…" message is up: that appears only
   once an attempt fails, not while one hangs). Coming back to the page it says **Reconnecting…**
   until the screen is fresh again, whether over a new connection or the old one catching up.
+- **While it says Reconnecting… or Disconnected, the game gets no input.** A tap then is dropped,
+  not saved for later (it would land late, on a screen the phone isn't showing yet), and a red X
+  shows where it didn't go through.
   A connection that has gone silent, with nothing heard for 15 seconds, counts as lost, so the page
   starts a new one instead of waiting on it (longer while it waits for the whole screen, which can
   take a while on a slow link, and longer again after each such restart).

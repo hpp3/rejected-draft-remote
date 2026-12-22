@@ -54,6 +54,13 @@
   .row { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
   .tapmark { position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
     border: 3px solid #2d8cff; box-sizing: border-box; pointer-events: none; z-index: 2147483647; }
+  /* A tap the game didn't get (see inputBlocked) */
+  .tapx { position: fixed; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; z-index: 2147483647;
+    filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .9)); animation: tapx .9s ease-out forwards; }
+  .tapx::before, .tapx::after { content: ''; position: absolute; left: 13px; top: 0; width: 4px; height: 30px;
+    border-radius: 2px; background: #ff3b30; transform: rotate(45deg); }
+  .tapx::after { transform: rotate(-45deg); }
+  @keyframes tapx { 0% { transform: scale(.6); } 15% { transform: scale(1); } 65% { opacity: 1; } 100% { opacity: 0; } }
   .row > .label { width: 64px; color: #bbb; }
   .grow { flex: 1; }
   #status { justify-content: space-between; }
@@ -153,7 +160,25 @@ function viewportInfo() {
 }
 
 function send(m) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
+  if (!ws || ws.readyState !== 1) return;
+  if (backSince && INPUT.has(m.t)) return;     // reconnecting (see inputBlocked)
+  ws.send(JSON.stringify(m));
+}
+
+// While the page is reconnecting (the corner says so) the game gets no input: a tap then would be
+// lost with the connection, or reach the game late, on a screen the phone isn't showing yet. It's
+// dropped, not saved for later, and a red X where the finger went says it didn't go through.
+const INPUT = new Set(['mtouch', 'mlong', 'mscroll', 'mvalue', 'mchange', 'mfocus', 'mflow', 'key', 'touch', 'longpress', 'wheel', 'text']);
+const inputBlocked = () => !ws || ws.readyState !== 1 || !!backSince;
+const refusedPointers = new Set();       // touches that began while blocked: the rest of each is ignored
+function refusedTap(e, x = e.clientX, y = e.clientY) {
+  refusedPointers.add(e.pointerId);
+  const d = document.createElement('div');
+  d.className = 'tapx';
+  d.style.left = `${x}px`;
+  d.style.top = `${y}px`;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 900);
 }
 
 // Set by Disconnect in the menu, until Reconnect: the page then doesn't reconnect by itself.
@@ -760,11 +785,11 @@ const mirrorHandlers = {
   pointerdown(e) {
     armBack();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (prefs.marks && replayer) {
-      // e.clientX/Y are in the game page's coordinates inside the view; put the ring on the screen.
-      const f = replayer.iframe.getBoundingClientRect(), k = f.width / replayer.iframe.contentWindow.innerWidth;
-      localMark(f.left + e.clientX * k, f.top + e.clientY * k);
-    }
+    // e.clientX/Y are in the game page's coordinates inside the view; marks go on the screen.
+    const f = replayer.iframe.getBoundingClientRect(), k = f.width / replayer.iframe.contentWindow.innerWidth;
+    if (e.isPrimary) refusedPointers.clear();   // a new touch: any release that never came is moot
+    if (inputBlocked()) { refusedTap(e, f.left + e.clientX * k, f.top + e.clientY * k); return; }
+    if (prefs.marks) localMark(f.left + e.clientX * k, f.top + e.clientY * k);
     if (e.target.closest?.('select') || isRange(e.target)) return;   // dropdowns and sliders work here instead
     // The first finger of a gesture: any finger still listed is one whose release never arrived
     // (say, the view was rebuilt mid-touch). Left in, it would turn every later tap into a
@@ -788,6 +813,7 @@ const mirrorHandlers = {
     send({ t: 'mtouch', type: 'start', anchor, points: mPoints(), stale: stale || undefined });
   },
   pointermove(e) {
+    if (refusedPointers.has(e.pointerId)) return;
     if (flowMove(e)) return;
     const p = mPointers.get(e.pointerId);
     if (!p) return;
@@ -797,6 +823,7 @@ const mirrorHandlers = {
   },
   pointerup(e) {
     armBack();
+    if (refusedPointers.delete(e.pointerId)) return;
     if (flowUp(e)) return;
     const p = mPointers.get(e.pointerId);
     if (!p) return;
@@ -813,6 +840,7 @@ const mirrorHandlers = {
   dragstart(e) { e.preventDefault(); },
   contextmenu(e) {
     e.preventDefault();
+    if (refusedPointers.size) return;          // a long-press on a refused touch
     if (flowG) {                                 // a long-press on a graph, unless it's being panned
       if (flowG.moved) return;
       flowG.long = true;
@@ -839,6 +867,7 @@ const mirrorHandlers = {
     if (r && now - r.t < 500 && Math.abs(r.x - x) <= 1 && Math.abs(r.y - y) <= 1) return;
     const coasting = now - (localScroll.get(id) ?? -1e9) < 250;
     if (!(touchesActive > 0 || now - lastTouchEnd < 2000 || now - lastWheel < 800 || coasting)) return;
+    if (inputBlocked()) return;                // the fresh page that comes with reconnecting puts it back
     localScroll.set(id, now);
     pendingScrolls.set(id, isDoc ? [doc.defaultView.scrollX, doc.defaultView.scrollY] : [t.scrollLeft, t.scrollTop]);
     if (!scrollTimer) scrollTimer = setTimeout(flushScrolls, 60);
@@ -973,6 +1002,8 @@ function flushMove() {
 canvas.addEventListener('pointerdown', e => {
   armBack();
   if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.isPrimary) refusedPointers.clear();
+  if (inputBlocked()) { e.preventDefault(); refusedTap(e); return; }
   if (prefs.marks) localMark(e.clientX, e.clientY);
   const p = toPage(e);
   if (!p || !freeIds.length) return;
@@ -1009,6 +1040,7 @@ canvas.addEventListener('pointermove', e => {
 });
 
 function pointerUp(e) {
+  if (refusedPointers.delete(e.pointerId)) return;
   const ptr = pointers.get(e.pointerId);
   if (!ptr) return;
   cancelLongPress();
